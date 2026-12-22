@@ -133,7 +133,8 @@ def energy_per_metre(P_idle, P_drive, P_light, P_sun, q, kappa, lam0, T_rec, v):
     return move, fault
 
 
-def edge_costs(terr, H, hour, kappa, q, rate="2023", P_drive=None, return_sun=False):
+def edge_costs(terr, H, hour, kappa, q, rate="2023", P_drive=None, return_sun=False,
+               lights_always=False):
     # P_drive: optional per-step drive power, precomputed by a caller that builds many maps
     xs, ys = terr["xs"], terr["ys"]
     lam0, T_rec = FAULT[f"lambda0_{rate}"]["value"], FAULT[f"T_rec_{rate}"]["value"]
@@ -162,8 +163,9 @@ def edge_costs(terr, H, hour, kappa, q, rate="2023", P_drive=None, return_sun=Fa
         m, fl = energy_per_metre(P_idle, P_dr, load_p("P_light"), 0.0, q["headlight"],
                                  kappa, lam0, T_rec, v)
         e_on = m + fl
-        per_m = np.where(lit, e_lit, np.minimum(e_on, e_off))
-        lights[k] = ~lit & (e_on < e_off) & s["valid"]
+        use_on = np.full(e_on.shape, True) if lights_always else e_on < e_off
+        per_m = np.where(lit, e_lit, np.where(use_on, e_on, e_off))
+        lights[k] = ~lit & use_on & s["valid"]
         costs[k] = np.where(s["valid"], per_m * s["L"], np.inf)
     if return_sun:
         return costs, lights, lit, P_sun

@@ -25,6 +25,7 @@ from battery import usable_Wh
 TIMES = np.arange(0.0, SYNODIC_HOURS, 72.0)   # same moments as Phase 2
 RATES = ("2023", "2024")
 SEED = 11
+PLANNERS = ("blind", "blind_lit", "aware")   # blind_lit: believes kappa 0, headlights always on in shadow
 OUTCOMES = ("within budget", "turned back", "over budget", "stranded")
 CELL_KM = 0.04
 EDGE_KM = 1.0          # targets closer than this to the map edge are left out of the edge check
@@ -66,6 +67,8 @@ LIMITATIONS = [
     "the sun. Hibernation is 43 W (from VIPER's 4.2-day darkness survival); NASA's 50 h "
     "darkness limit implies about 87 W, which is run at kappa 0 and 1 only. The two "
     "figures are not yet reconciled.",
+    "The blind_lit planner drives with headlights always on in shadow but still assumes the "
+    "base fault rate; it is run in the main scenario only.",
     "The coupling-aware planner knows the true kappa exactly; this is its best case.",
     "Each sortie leaves on a full battery with a 30% budget and no parking time at the "
     "target. Stranding means the battery reaches the 20% floor, or the rover is out over 240 h.",
@@ -82,6 +85,9 @@ def scenarios():
     for rate in RATES:
         out.append(dict(base, name="main", rate=rate, kappas=(0.0, 0.5, 1.0, 2.0)))
     for rate in RATES:
+        # same targets and random draws as main; adds the blind_lit planner to it
+        out.append(dict(base, name="lights", rate=rate, kappas=(0.0, 0.5, 1.0, 2.0)))
+    for rate in RATES:
         for v in EDGE_PARAMS["v_eff"]["sweep"]:
             out.append(dict(base, name="speed", rate=rate, kappas=(0.0, 1.0), v_eff=v))
     for rate in RATES:
@@ -93,7 +99,7 @@ def scenarios():
 
 
 def row(sc, speed, season, p_hib, hour, kappa, planner, target, run, r, accepts, rt_b, rt_a):
-    return dict(scenario=sc["name"], rate=sc["rate"], speed_cm_s=round(speed * 100, 2),
+    return dict(scenario="main" if sc["name"] == "lights" else sc["name"], rate=sc["rate"], speed_cm_s=round(speed * 100, 2),
                 season_deg=season, hibernate_W=p_hib, kappa=kappa, planner=planner, hour=hour,
                 target=int(target),
                 run=run, aware_accepts=bool(accepts), rt_blind=float(rt_b), rt_aware=float(rt_a),
@@ -163,6 +169,11 @@ def run_block(task):
         aware = {k: Planner("aware", terr, H, q, k, sc["rate"]) for k in sc["kappas"] if k > 0}
 
         d0 = blind.departure(hour)
+        lit_only = sc["name"] == "lights"
+        if lit_only:
+            pl = Planner("blind_lit", terr, H, q, 0.0, sc["rate"], lights_always=True)
+            dl = pl.departure(hour)
+            acc_l = pl.accepts(dl)
         dark = passable & ~d0["lit"].ravel()
         cand = np.flatnonzero(dark & blind.accepts(d0))
         if cand.size:
@@ -178,6 +189,12 @@ def run_block(task):
                 for t in targets:
                     for run in range(n_runs):
                         seed = [SEED, di, int(t), run]
+                        if lit_only:
+                            if acc_l[t]:
+                                rl = fly(world, pl, dl, int(t), k, rng=np.random.default_rng(seed))
+                                rows.append(row(sc, speed, season, p_hib, hour, k, "blind_lit", t,
+                                                run, rl, acc[t], rt0[t], rta[t]))
+                            continue
                         rb = fly(world, blind, d0, int(t), k, rng=np.random.default_rng(seed))
                         args = (sc, speed, season, p_hib, hour, k)
                         rows.append(row(*args, "blind", t, run, rb, acc[t], rt0[t], rta[t]))
@@ -250,7 +267,7 @@ def summarise(df):
     for gk, g in df.groupby(keys, sort=True):
         b = g[g.planner == "blind"]
         offered = b[["hour", "target"]].drop_duplicates().shape[0]
-        for planner in ("blind", "aware"):
+        for planner in PLANNERS:
             s = g[g.planner == planner]
             n = len(s)
             if n == 0:
@@ -288,7 +305,7 @@ def summarise(df):
 
 
 def print_report(groups):
-    head = (f"  {'kappa':>5s} {'planner':>7s} {'accept':>7s} {'sorties':>8s} {'within':>7s} "
+    head = (f"  {'kappa':>5s} {'planner':>9s} {'accept':>7s} {'sorties':>8s} {'within':>7s} "
             f"{'turned':>7s} {'over':>13s} {'stranded':>13s} {'waited':>6s} {'p50':>5s} {'p90':>5s} "
             f"{'p99':>5s} {'faults':>6s}")
     last = None
@@ -304,7 +321,7 @@ def print_report(groups):
             last = sec
         sh, ci = gr["share"], gr["ci95"]
         dd = gr["drawdown_vs_budget"]
-        print(f"  {gr['kappa']:5.1f} {gr['planner']:>7s} {gr['accepted']:7.1%} {gr['sorties']:8d} "
+        print(f"  {gr['kappa']:5.1f} {gr['planner']:>9s} {gr['accepted']:7.1%} {gr['sorties']:8d} "
               f"{sh['within budget']:7.1%} {sh['turned back']:7.1%} "
               f"{sh['over budget']:5.1%} ({ci['over budget'][0]:4.1%}-{ci['over budget'][1]:4.1%}) "
               f"{sh['stranded']:5.1%} ({ci['stranded'][0]:4.1%}-{ci['stranded'][1]:4.1%}) "
@@ -325,13 +342,13 @@ def print_per_100(groups):
     print("=" * 100)
     print("PER 100 TARGETS OFFERED  (main scenario)")
     print("=" * 100)
-    print(f"  {'rate':>5s} {'kappa':>5s} {'planner':>7s} {'declined':>9s} {'within':>7s} "
+    print(f"  {'rate':>5s} {'kappa':>5s} {'planner':>9s} {'declined':>9s} {'within':>7s} "
           f"{'turned':>7s} {'over':>6s} {'stranded':>9s}")
     for gr in groups:
         if gr["scenario"] != "main":
             continue
         p = gr["per_100_offered"]
-        print(f"  {gr['rate']:>5s} {gr['kappa']:5.1f} {gr['planner']:>7s} {p['declined']:9.1f} "
+        print(f"  {gr['rate']:>5s} {gr['kappa']:5.1f} {gr['planner']:>9s} {p['declined']:9.1f} "
               f"{p['within budget']:7.1f} {p['turned back']:7.1f} {p['over budget']:6.1f} "
               f"{p['stranded']:9.1f}")
     print()
@@ -361,12 +378,16 @@ def headline(groups):
         if (0.0, "blind") not in g or (1.0, "blind") not in g:
             continue
         b0, b1, a1 = g[(0.0, "blind")], g[(1.0, "blind")], g.get((1.0, "aware"))
+        l0, l1 = g.get((0.0, "blind_lit")), g.get((1.0, "blind_lit"))
+
         def pick(x):
             return dict(over=x["share"]["over budget"], stranded=x["share"]["stranded"],
                         over_ci95=x["ci95"]["over budget"], stranded_ci95=x["ci95"]["stranded"],
                         stranded_waiting=x["stranded_after_waiting"] / x["sorties"])
-        out[rate] = dict(blind_kappa0=pick(b0), blind_kappa1=pick(b1),
-                         aware_kappa1=None if a1 is None else dict(pick(a1), declined=1.0 - a1["accepted"]))
+        def pick_d(x):
+            return None if x is None else dict(pick(x), declined=1.0 - x["accepted"])
+        out[rate] = dict(blind_kappa0=pick(b0), blind_kappa1=pick(b1), blind_lit_kappa0=pick_d(l0),
+                         blind_lit_kappa1=pick_d(l1), aware_kappa1=pick_d(a1))
     return out
 
 
@@ -375,10 +396,12 @@ def print_headline(hl, title="HEADLINE  (main scenario: peak summer, 22 cm/s)"):
     print(title)
     print("=" * 100)
     for rate, h in hl.items():
-        b0, b1, a1 = h["blind_kappa0"], h["blind_kappa1"], h["aware_kappa1"]
         print(f"  Lamarre {rate}")
-        for label, x in (("blind, model right (kappa 0)  ", b0), ("blind, coupling real (kappa 1)", b1),
-                         ("aware (kappa 1)               ", a1)):
+        for label, x in (("blind, model right (kappa 0)    ", h["blind_kappa0"]),
+                         ("blind, coupling real (kappa 1)  ", h["blind_kappa1"]),
+                         ("blind + lights on (kappa 0)     ", h["blind_lit_kappa0"]),
+                         ("blind + lights on (kappa 1)     ", h["blind_lit_kappa1"]),
+                         ("aware (kappa 1)                 ", h["aware_kappa1"])):
             if x is None:
                 continue
             extra = f", declines {x['declined']:5.1%} of targets" if "declined" in x else ""
@@ -396,7 +419,8 @@ def checks(groups, ident):
     for g in k0:
         pairs.setdefault((g["scenario"], g["rate"], g["speed_cm_s"], g["season_deg"],
                           g["hibernate_W"]), {})[g["planner"]] = g
-    k0_same = all(p["blind"]["share"] == p["aware"]["share"] for p in pairs.values() if len(p) == 2)
+    k0_same = all(p["blind"]["share"] == p["aware"]["share"] for p in pairs.values()
+                  if "blind" in p and "aware" in p)
     res = {"fault counts match rate (|z| < 4 in every group)": bool(worst < 4.0),
            "kappa 0: aware planner identical to blind": bool(ident and k0_same)}
     print("=" * 100)
@@ -437,7 +461,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true", help="small run to check everything works")
     ap.add_argument("--fresh", action="store_true", help="delete saved runs and start again")
-    ap.add_argument("--only", choices=("main", "speed", "season", "hibernate"),
+    ap.add_argument("--only", choices=("main", "lights", "speed", "season", "hibernate"),
                     help="run one scenario family")
     ap.add_argument("--summary", action="store_true", help="only summarise saved runs")
     ap.add_argument("--workers", type=int, default=0,

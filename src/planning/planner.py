@@ -64,7 +64,8 @@ def graph_layout(terr):
 class Planner:
     """What one planner believes: costs at its own kappa, sun frozen at the hour it plans."""
 
-    def __init__(self, name, terr, H, q, kappa, rate="2023", cache_size=40):
+    def __init__(self, name, terr, H, q, kappa, rate="2023", cache_size=40,
+                 lights_always=False):
         self.name, self.terr, self.H, self.q = name, terr, H, q
         self.kappa, self.rate = float(kappa), rate
         self.shape = terr["passable"].shape
@@ -80,7 +81,8 @@ class Planner:
         self.P_be = breakeven_headlight_power(q["dark"], q["headlight"], self.kappa, lam0,
                                               T_rec, load_p("v_drive"), idle_load(shadow=True))
         # same choice edges.py makes per move: lights on in shadow when they pay
-        self.lights = bool(self.P_be > load_p("P_light"))
+        self.lights_always = lights_always
+        self.lights = lights_always or bool(self.P_be > load_p("P_light"))
 
     def bucket(self, hour):
         return float(np.floor(hour / p("replan_h")) * p("replan_h"))
@@ -88,7 +90,8 @@ class Planner:
     def _build(self, hour, forward):
         terr, lay = self.terr, self.layout
         costs, _, lit, P_sun = edge_costs(terr, self.H, hour, self.kappa, self.q, self.rate,
-                                          P_drive=self.P_drive, return_sun=True)
+                                          P_drive=self.P_drive, return_sun=True,
+                                          lights_always=self.lights_always)
         data = np.concatenate([costs[k][m] for k, m in enumerate(lay["masks"])]) + 1e-9
         del costs
         n = lay["n"]
