@@ -1,0 +1,3519 @@
+{
+  "what": "Phase 3 sortie Monte Carlo: coupling-blind vs coupling-aware planner, PGDA Site04, VIPER-class rover",
+  "parameters": {
+    "budget": {
+      "value": 0.3,
+      "unit": "-",
+      "tag": "assumed",
+      "source": "share of the battery one sortie may use; same as the Phase 2 headline",
+      "file": "src/planning/planner.py"
+    },
+    "replan_h": {
+      "value": 2.0,
+      "unit": "h",
+      "tag": "assumed",
+      "sweep": [
+        1.0,
+        4.0
+      ],
+      "source": "how often the planner refreshes its sun; the sun moves about 0.5 deg per hour",
+      "file": "src/planning/planner.py"
+    },
+    "stop_step_h": {
+      "value": 0.25,
+      "unit": "h",
+      "tag": "assumed",
+      "source": "time step while stopped, so the sun keeps moving during a fault",
+      "file": "src/planning/execute.py"
+    },
+    "max_hours": {
+      "value": 240.0,
+      "unit": "h",
+      "tag": "assumed",
+      "source": "a sortie still out after this long counts as stranded",
+      "file": "src/planning/execute.py"
+    },
+    "dwell_h": {
+      "value": 0.0,
+      "unit": "h",
+      "tag": "assumed",
+      "source": "time parked at the target; zero matches the Phase 2 round trip",
+      "file": "src/planning/execute.py"
+    },
+    "v_eff": {
+      "value": 0.22222222222222224,
+      "unit": "m/s",
+      "tag": "assumed",
+      "sweep": [
+        0.05,
+        0.02
+      ],
+      "source": "average speed including stops for imaging, planning and contact; VIPER plans at about 1 cm/s speed made good (Ennico-Smith et al. 2023). Default equals driving speed, as in Phase 2",
+      "file": "src/energy/edges.py"
+    },
+    "season": {
+      "value": -1.54,
+      "unit": "deg",
+      "tag": "assumed",
+      "sweep": [
+        -1.0,
+        -0.5
+      ],
+      "source": "subsolar latitude; -1.54 is peak south polar summer",
+      "file": "src/illumination/sun_geometry.py"
+    },
+    "P_hibernate": {
+      "value": 43.0,
+      "unit": "W",
+      "tag": "derived",
+      "source": "back-calculated from VIPER surviving 4.2 days of darkness on 5420 Wh at 80 % depth of discharge",
+      "sweep": [
+        86.7
+      ],
+      "file": "src/energy/loads.py",
+      "use": "draw while hibernating to wait for the sun"
+    },
+    "monte_carlo": {
+      "departures": [
+        0.0,
+        72.0,
+        144.0,
+        216.0,
+        288.0,
+        360.0,
+        432.0,
+        504.0,
+        576.0,
+        648.0
+      ],
+      "n_targets": 60,
+      "n_runs": 20,
+      "seed": 11,
+      "rates": [
+        "2023",
+        "2024"
+      ]
+    }
+  },
+  "q_provenance": "read from results\\q_model.json",
+  "sorties": 651720,
+  "headline": {
+    "2023": {
+      "blind_kappa0": {
+        "over": 0.0545,
+        "stranded": 0.002916666666666667,
+        "over_ci95": [
+          0.04812436557315504,
+          0.06166557438849056
+        ],
+        "stranded_ci95": [
+          0.0015811489065459781,
+          0.00537415789240626
+        ],
+        "stranded_waiting": 0.0
+      },
+      "blind_kappa1": {
+        "over": 0.14375,
+        "stranded": 0.017916666666666668,
+        "over_ci95": [
+          0.13110840813519878,
+          0.1573897134367687
+        ],
+        "stranded_ci95": [
+          0.012515955048543956,
+          0.025587432810252143
+        ],
+        "stranded_waiting": 0.0
+      },
+      "aware_kappa1": {
+        "over": 0.05275665399239544,
+        "stranded": 0.005038022813688213,
+        "over_ci95": [
+          0.04625822014904978,
+          0.06011046186087975
+        ],
+        "stranded_ci95": [
+          0.002928510818841425,
+          0.008653903675007468
+        ],
+        "stranded_waiting": 0.0,
+        "declined": 0.1233333333333333
+      }
+    },
+    "2024": {
+      "blind_kappa0": {
+        "over": 0.051916666666666667,
+        "stranded": 0.0014166666666666668,
+        "over_ci95": [
+          0.04436709800499709,
+          0.06066932368337633
+        ],
+        "stranded_ci95": [
+          0.0008246490761363973,
+          0.0024326603742853142
+        ],
+        "stranded_waiting": 0.0
+      },
+      "blind_kappa1": {
+        "over": 0.102,
+        "stranded": 0.007416666666666667,
+        "over_ci95": [
+          0.09122419214162045,
+          0.11388917420198796
+        ],
+        "stranded_ci95": [
+          0.005256684740461072,
+          0.010454861193223211
+        ],
+        "stranded_waiting": 0.0
+      },
+      "aware_kappa1": {
+        "over": 0.05620370370370371,
+        "stranded": 0.001574074074074074,
+        "over_ci95": [
+          0.04820336611749004,
+          0.06544056747143778
+        ],
+        "stranded_ci95": [
+          0.0008765069520521422,
+          0.002825229420610165
+        ],
+        "stranded_waiting": 0.0,
+        "declined": 0.09999999999999998
+      }
+    }
+  },
+  "headline_inside_edge": {
+    "min_edge_km": 1.0,
+    "2023": {
+      "blind_kappa0": {
+        "over": 0.0544,
+        "stranded": 0.0032,
+        "over_ci95": [
+          0.04756028103111917,
+          0.06215915495421245
+        ],
+        "stranded_ci95": [
+          0.0016628176541003304,
+          0.006149468651149322
+        ],
+        "stranded_waiting": 0.0
+      },
+      "blind_kappa1": {
+        "over": 0.1471,
+        "stranded": 0.0182,
+        "over_ci95": [
+          0.13334848824117407,
+          0.162004539837998
+        ],
+        "stranded_ci95": [
+          0.012136135093506284,
+          0.027210242191581635
+        ],
+        "stranded_waiting": 0.0
+      },
+      "aware_kappa1": {
+        "over": 0.05489749430523918,
+        "stranded": 0.005125284738041002,
+        "over_ci95": [
+          0.04768261324489719,
+          0.0631316918715403
+        ],
+        "stranded_ci95": [
+          0.002788845875925264,
+          0.009400692407196456
+        ],
+        "stranded_waiting": 0.0,
+        "declined": 0.122
+      }
+    },
+    "2024": {
+      "blind_kappa0": {
+        "over": 0.05030737704918033,
+        "stranded": 0.0015368852459016393,
+        "over_ci95": [
+          0.04216072771696588,
+          0.059929698628673304
+        ],
+        "stranded_ci95": [
+          0.0008565262053525909,
+          0.0027561787921539637
+        ],
+        "stranded_waiting": 0.0
+      },
+      "blind_kappa1": {
+        "over": 0.10286885245901639,
+        "stranded": 0.007889344262295083,
+        "over_ci95": [
+          0.09109369383731145,
+          0.11597190494034246
+        ],
+        "stranded_ci95": [
+          0.005358126415834535,
+          0.011602379344213636
+        ],
+        "stranded_waiting": 0.0
+      },
+      "aware_kappa1": {
+        "over": 0.05570776255707763,
+        "stranded": 0.0018264840182648401,
+        "over_ci95": [
+          0.04692042836341516,
+          0.06602679289227538
+        ],
+        "stranded_ci95": [
+          0.0009933400552402482,
+          0.003356063207885939
+        ],
+        "stranded_waiting": 0.0,
+        "declined": 0.10245901639344257
+      }
+    }
+  },
+  "groups": [
+    {
+      "scenario": "hibernate",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 86.7,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.21938543163180357,
+        "p90": 0.798465648899182,
+        "p99": 1.5734048996638739
+      },
+      "faults_mean": 0.8334166666666667,
+      "faults_expected": 0.8383958009116881,
+      "faults_z": -0.5956894539599101,
+      "hours_mean": 5.211682251139607,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8603333333333333,
+        "turned back": 0.08225,
+        "over budget": 0.0545,
+        "stranded": 0.002916666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.842683541299189,
+          0.8762936354044305
+        ],
+        "turned back": [
+          0.07019518534065165,
+          0.09616091962856728
+        ],
+        "over budget": [
+          0.04812436557315504,
+          0.06166557438849056
+        ],
+        "stranded": [
+          0.0015811489065459781,
+          0.00537415789240626
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 86.03333333333333,
+        "turned back": 8.225,
+        "over budget": 5.45,
+        "stranded": 0.2916666666666667,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "hibernate",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 86.7,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.21938543163180357,
+        "p90": 0.798465648899182,
+        "p99": 1.5734048996638739
+      },
+      "faults_mean": 0.8334166666666667,
+      "faults_expected": 0.8383958009116881,
+      "faults_z": -0.5956894539599101,
+      "hours_mean": 5.211682251139607,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8603333333333333,
+        "turned back": 0.08225,
+        "over budget": 0.0545,
+        "stranded": 0.002916666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.842683541299189,
+          0.8762936354044305
+        ],
+        "turned back": [
+          0.07019518534065165,
+          0.09616091962856728
+        ],
+        "over budget": [
+          0.04812436557315504,
+          0.06166557438849056
+        ],
+        "stranded": [
+          0.0015811489065459781,
+          0.00537415789240626
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 86.03333333333333,
+        "turned back": 8.225,
+        "over budget": 5.45,
+        "stranded": 0.2916666666666667,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "hibernate",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 86.7,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.3702502373180994,
+        "p90": 1.1264178445798305,
+        "p99": 2.6723166567220584
+      },
+      "faults_mean": 1.4683333333333333,
+      "faults_expected": 1.4737708417478377,
+      "faults_z": -0.490654272728758,
+      "hours_mean": 8.288188374538649,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.7175,
+        "turned back": 0.12083333333333333,
+        "over budget": 0.14375,
+        "stranded": 0.017916666666666668
+      },
+      "ci95": {
+        "within budget": [
+          0.6908896059234735,
+          0.7426728142281942
+        ],
+        "turned back": [
+          0.105009314434947,
+          0.13867243008723135
+        ],
+        "over budget": [
+          0.13110840813519878,
+          0.1573897134367687
+        ],
+        "stranded": [
+          0.012515955048543956,
+          0.025587432810252143
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 71.75,
+        "turned back": 12.083333333333334,
+        "over budget": 14.375,
+        "stranded": 1.7916666666666667,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1480,
+          "within budget": 0.1608108108108108,
+          "turned back": 0.5716216216216217,
+          "over budget": 0.22702702702702704,
+          "stranded": 0.04054054054054054
+        },
+        "aware_accepts": {
+          "sorties": 10520,
+          "within budget": 0.7958174904942966,
+          "turned back": 0.05741444866920152,
+          "over budget": 0.1320342205323194,
+          "stranded": 0.014733840304182509
+        }
+      }
+    },
+    {
+      "scenario": "hibernate",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 86.7,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.8766666666666667,
+      "sorties": 10520,
+      "drawdown_vs_budget": {
+        "p50": 0.2179547188072509,
+        "p90": 0.7999740402239744,
+        "p99": 1.7947650401669657
+      },
+      "faults_mean": 0.8625475285171103,
+      "faults_expected": 0.8679603662055733,
+      "faults_z": -0.5959130923423458,
+      "hours_mean": 5.174656139108395,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8639733840304182,
+        "turned back": 0.0782319391634981,
+        "over budget": 0.05275665399239544,
+        "stranded": 0.005038022813688213
+      },
+      "ci95": {
+        "within budget": [
+          0.8457547328488936,
+          0.8803445873617389
+        ],
+        "turned back": [
+          0.0660553962974807,
+          0.09243094116753167
+        ],
+        "over budget": [
+          0.04625822014904978,
+          0.06011046186087975
+        ],
+        "stranded": [
+          0.002928510818841425,
+          0.008653903675007468
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 75.74166666666667,
+        "turned back": 6.858333333333333,
+        "over budget": 4.625,
+        "stranded": 0.4416666666666667,
+        "declined": 12.333333333333329
+      }
+    },
+    {
+      "scenario": "hibernate",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 86.7,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.16337728692668183,
+        "p90": 0.851979887813875,
+        "p99": 1.6507979297893347
+      },
+      "faults_mean": 0.267,
+      "faults_expected": 0.2669049637978446,
+      "faults_z": 0.020151221202116664,
+      "hours_mean": 4.333156023736523,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8804166666666666,
+        "turned back": 0.06625,
+        "over budget": 0.051916666666666667,
+        "stranded": 0.0014166666666666668
+      },
+      "ci95": {
+        "within budget": [
+          0.8653962053853793,
+          0.8939663624425199
+        ],
+        "turned back": [
+          0.05840650601214169,
+          0.07506283902567405
+        ],
+        "over budget": [
+          0.04436709800499709,
+          0.06066932368337633
+        ],
+        "stranded": [
+          0.0008246490761363973,
+          0.0024326603742853142
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 88.04166666666667,
+        "turned back": 6.625,
+        "over budget": 5.191666666666666,
+        "stranded": 0.14166666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "hibernate",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 86.7,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.16337728692668183,
+        "p90": 0.851979887813875,
+        "p99": 1.6507979297893347
+      },
+      "faults_mean": 0.267,
+      "faults_expected": 0.2669049637978446,
+      "faults_z": 0.020151221202116664,
+      "hours_mean": 4.333156023736523,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8804166666666666,
+        "turned back": 0.06625,
+        "over budget": 0.051916666666666667,
+        "stranded": 0.0014166666666666668
+      },
+      "ci95": {
+        "within budget": [
+          0.8653962053853793,
+          0.8939663624425199
+        ],
+        "turned back": [
+          0.05840650601214169,
+          0.07506283902567405
+        ],
+        "over budget": [
+          0.04436709800499709,
+          0.06066932368337633
+        ],
+        "stranded": [
+          0.0008246490761363973,
+          0.0024326603742853142
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 88.04166666666667,
+        "turned back": 6.625,
+        "over budget": 5.191666666666666,
+        "stranded": 0.14166666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "hibernate",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 86.7,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.19661982417292703,
+        "p90": 1.0421987238106056,
+        "p99": 2.411596303168967
+      },
+      "faults_mean": 0.4885,
+      "faults_expected": 0.4839432247650361,
+      "faults_z": 0.7175481074509686,
+      "hours_mean": 6.438332322071085,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.79025,
+        "turned back": 0.10033333333333333,
+        "over budget": 0.102,
+        "stranded": 0.007416666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.7681759365233247,
+          0.8107400426088818
+        ],
+        "turned back": [
+          0.08904349089897959,
+          0.11287724631001433
+        ],
+        "over budget": [
+          0.09122419214162045,
+          0.11388917420198796
+        ],
+        "stranded": [
+          0.005256684740461072,
+          0.010454861193223211
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 79.025,
+        "turned back": 10.033333333333333,
+        "over budget": 10.2,
+        "stranded": 0.7416666666666667,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1200,
+          "within budget": 0.25166666666666665,
+          "turned back": 0.31666666666666665,
+          "over budget": 0.39416666666666667,
+          "stranded": 0.0375
+        },
+        "aware_accepts": {
+          "sorties": 10800,
+          "within budget": 0.8500925925925926,
+          "turned back": 0.07629629629629629,
+          "over budget": 0.06953703703703704,
+          "stranded": 0.004074074074074074
+        }
+      }
+    },
+    {
+      "scenario": "hibernate",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 86.7,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.9,
+      "sorties": 10800,
+      "drawdown_vs_budget": {
+        "p50": 0.1669392346262586,
+        "p90": 0.8589877994529951,
+        "p99": 1.647561382652872
+      },
+      "faults_mean": 0.2772222222222222,
+      "faults_expected": 0.2768320020906457,
+      "faults_z": 0.07707497667287891,
+      "hours_mean": 4.1488571770907665,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.875462962962963,
+        "turned back": 0.06675925925925925,
+        "over budget": 0.05620370370370371,
+        "stranded": 0.001574074074074074
+      },
+      "ci95": {
+        "within budget": [
+          0.8593125819631637,
+          0.8899966783007114
+        ],
+        "turned back": [
+          0.05840491351210504,
+          0.07621190194431933
+        ],
+        "over budget": [
+          0.04820336611749004,
+          0.06544056747143778
+        ],
+        "stranded": [
+          0.0008765069520521422,
+          0.002825229420610165
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 78.79166666666667,
+        "turned back": 6.008333333333334,
+        "over budget": 5.058333333333334,
+        "stranded": 0.14166666666666666,
+        "declined": 9.999999999999998
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.21938543163180357,
+        "p90": 0.798465648899182,
+        "p99": 1.5734048996638739
+      },
+      "faults_mean": 0.8334166666666667,
+      "faults_expected": 0.8383958009116881,
+      "faults_z": -0.5956894539599101,
+      "hours_mean": 5.211682251139607,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8603333333333333,
+        "turned back": 0.08225,
+        "over budget": 0.0545,
+        "stranded": 0.002916666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.842683541299189,
+          0.8762936354044305
+        ],
+        "turned back": [
+          0.07019518534065165,
+          0.09616091962856728
+        ],
+        "over budget": [
+          0.04812436557315504,
+          0.06166557438849056
+        ],
+        "stranded": [
+          0.0015811489065459781,
+          0.00537415789240626
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 86.03333333333333,
+        "turned back": 8.225,
+        "over budget": 5.45,
+        "stranded": 0.2916666666666667,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.21938543163180357,
+        "p90": 0.798465648899182,
+        "p99": 1.5734048996638739
+      },
+      "faults_mean": 0.8334166666666667,
+      "faults_expected": 0.8383958009116881,
+      "faults_z": -0.5956894539599101,
+      "hours_mean": 5.211682251139607,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8603333333333333,
+        "turned back": 0.08225,
+        "over budget": 0.0545,
+        "stranded": 0.002916666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.842683541299189,
+          0.8762936354044305
+        ],
+        "turned back": [
+          0.07019518534065165,
+          0.09616091962856728
+        ],
+        "over budget": [
+          0.04812436557315504,
+          0.06166557438849056
+        ],
+        "stranded": [
+          0.0015811489065459781,
+          0.00537415789240626
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 86.03333333333333,
+        "turned back": 8.225,
+        "over budget": 5.45,
+        "stranded": 0.2916666666666667,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.5,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.3453229740871421,
+        "p90": 1.034639983808569,
+        "p99": 2.5624732434419375
+      },
+      "faults_mean": 1.1678333333333333,
+      "faults_expected": 1.171077224197306,
+      "faults_z": -0.3283704667519283,
+      "hours_mean": 6.8383831541578575,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.7865,
+        "turned back": 0.10366666666666667,
+        "over budget": 0.10075,
+        "stranded": 0.009083333333333334
+      },
+      "ci95": {
+        "within budget": [
+          0.7638390691547848,
+          0.8075343875337994
+        ],
+        "turned back": [
+          0.08953946807291141,
+          0.11972968603926887
+        ],
+        "over budget": [
+          0.09111230090372814,
+          0.1112823375276372
+        ],
+        "stranded": [
+          0.005744950600078397,
+          0.014333678593691708
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 78.65,
+        "turned back": 10.366666666666667,
+        "over budget": 10.075,
+        "stranded": 0.9083333333333333,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 980,
+          "within budget": 0.22040816326530613,
+          "turned back": 0.573469387755102,
+          "over budget": 0.17448979591836736,
+          "stranded": 0.03163265306122449
+        },
+        "aware_accepts": {
+          "sorties": 11020,
+          "within budget": 0.8368421052631579,
+          "turned back": 0.06188747731397459,
+          "over budget": 0.09419237749546279,
+          "stranded": 0.0070780399274047185
+        }
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.5,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.9183333333333333,
+      "sorties": 11020,
+      "drawdown_vs_budget": {
+        "p50": 0.22415154631027237,
+        "p90": 0.8093975967486157,
+        "p99": 1.642011506240153
+      },
+      "faults_mean": 0.8268602540834846,
+      "faults_expected": 0.8337418764015782,
+      "faults_z": -0.7911627352506485,
+      "hours_mean": 5.055994639210137,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8671506352087114,
+        "turned back": 0.07704174228675136,
+        "over budget": 0.052268602540834846,
+        "stranded": 0.0035390199637023593
+      },
+      "ci95": {
+        "within budget": [
+          0.8498418709187693,
+          0.8827395080788377
+        ],
+        "turned back": [
+          0.06538518584863609,
+          0.09057498405804348
+        ],
+        "over budget": [
+          0.045785297555243874,
+          0.05961260528338346
+        ],
+        "stranded": [
+          0.002088971712902372,
+          0.005989569870210356
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 79.63333333333333,
+        "turned back": 7.075,
+        "over budget": 4.8,
+        "stranded": 0.325,
+        "declined": 8.166666666666666
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.3702502373180994,
+        "p90": 1.1264178445798305,
+        "p99": 2.6723166567220584
+      },
+      "faults_mean": 1.4683333333333333,
+      "faults_expected": 1.4737708417478377,
+      "faults_z": -0.490654272728758,
+      "hours_mean": 8.288188374538649,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.7175,
+        "turned back": 0.12083333333333333,
+        "over budget": 0.14375,
+        "stranded": 0.017916666666666668
+      },
+      "ci95": {
+        "within budget": [
+          0.6908896059234735,
+          0.7426728142281942
+        ],
+        "turned back": [
+          0.105009314434947,
+          0.13867243008723135
+        ],
+        "over budget": [
+          0.13110840813519878,
+          0.1573897134367687
+        ],
+        "stranded": [
+          0.012515955048543956,
+          0.025587432810252143
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 71.75,
+        "turned back": 12.083333333333334,
+        "over budget": 14.375,
+        "stranded": 1.7916666666666667,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1480,
+          "within budget": 0.1608108108108108,
+          "turned back": 0.5716216216216217,
+          "over budget": 0.22702702702702704,
+          "stranded": 0.04054054054054054
+        },
+        "aware_accepts": {
+          "sorties": 10520,
+          "within budget": 0.7958174904942966,
+          "turned back": 0.05741444866920152,
+          "over budget": 0.1320342205323194,
+          "stranded": 0.014733840304182509
+        }
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.8766666666666667,
+      "sorties": 10520,
+      "drawdown_vs_budget": {
+        "p50": 0.2179547188072509,
+        "p90": 0.7999740402239744,
+        "p99": 1.7947650401669657
+      },
+      "faults_mean": 0.8625475285171103,
+      "faults_expected": 0.8679603662055735,
+      "faults_z": -0.5959130923423647,
+      "hours_mean": 5.174656139108395,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8639733840304182,
+        "turned back": 0.0782319391634981,
+        "over budget": 0.05275665399239544,
+        "stranded": 0.005038022813688213
+      },
+      "ci95": {
+        "within budget": [
+          0.8457547328488936,
+          0.8803445873617389
+        ],
+        "turned back": [
+          0.0660553962974807,
+          0.09243094116753167
+        ],
+        "over budget": [
+          0.04625822014904978,
+          0.06011046186087975
+        ],
+        "stranded": [
+          0.002928510818841425,
+          0.008653903675007468
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 75.74166666666667,
+        "turned back": 6.858333333333333,
+        "over budget": 4.625,
+        "stranded": 0.4416666666666667,
+        "declined": 12.333333333333329
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 2.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.41487850873737925,
+        "p90": 1.4379967254292714,
+        "p99": 2.6777827556021436
+      },
+      "faults_mean": 1.9870833333333333,
+      "faults_expected": 1.9880221373725624,
+      "faults_z": -0.07293818707686756,
+      "hours_mean": 10.770391706236236,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.6141666666666666,
+        "turned back": 0.14366666666666666,
+        "over budget": 0.20458333333333334,
+        "stranded": 0.03758333333333334
+      },
+      "ci95": {
+        "within budget": [
+          0.5826989177796666,
+          0.6447083494920092
+        ],
+        "turned back": [
+          0.12559914077133244,
+          0.16384621054970283
+        ],
+        "over budget": [
+          0.18709762022640786,
+          0.22325441347022457
+        ],
+        "stranded": [
+          0.028474261237263397,
+          0.049458100417657434
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 61.416666666666664,
+        "turned back": 14.366666666666667,
+        "over budget": 20.458333333333332,
+        "stranded": 3.7583333333333333,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 2160,
+          "within budget": 0.08148148148148149,
+          "turned back": 0.5634259259259259,
+          "over budget": 0.28564814814814815,
+          "stranded": 0.06944444444444445
+        },
+        "aware_accepts": {
+          "sorties": 9840,
+          "within budget": 0.7310975609756097,
+          "turned back": 0.051524390243902436,
+          "over budget": 0.18678861788617887,
+          "stranded": 0.030589430894308944
+        }
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 2.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.82,
+      "sorties": 9840,
+      "drawdown_vs_budget": {
+        "p50": 0.23293251428666317,
+        "p90": 0.80478962376609,
+        "p99": 1.9346610771780155
+      },
+      "faults_mean": 0.9317073170731708,
+      "faults_expected": 0.9384529023527689,
+      "faults_z": -0.6907341775626946,
+      "hours_mean": 5.434110391358026,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8460365853658537,
+        "turned back": 0.08617886178861789,
+        "over budget": 0.061890243902439024,
+        "stranded": 0.005894308943089431
+      },
+      "ci95": {
+        "within budget": [
+          0.825184299793692,
+          0.8648090743670447
+        ],
+        "turned back": [
+          0.07254063921566262,
+          0.10209891251323369
+        ],
+        "over budget": [
+          0.05396814777360725,
+          0.07088810237809952
+        ],
+        "stranded": [
+          0.003453403196085059,
+          0.010043088414477
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 69.375,
+        "turned back": 7.066666666666666,
+        "over budget": 5.075,
+        "stranded": 0.48333333333333334,
+        "declined": 18.000000000000004
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.16337728692668183,
+        "p90": 0.851979887813875,
+        "p99": 1.6507979297893347
+      },
+      "faults_mean": 0.267,
+      "faults_expected": 0.2669049637978447,
+      "faults_z": 0.02015122120210863,
+      "hours_mean": 4.333156023736524,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8804166666666666,
+        "turned back": 0.06625,
+        "over budget": 0.051916666666666667,
+        "stranded": 0.0014166666666666668
+      },
+      "ci95": {
+        "within budget": [
+          0.8653962053853793,
+          0.8939663624425199
+        ],
+        "turned back": [
+          0.05840650601214169,
+          0.07506283902567405
+        ],
+        "over budget": [
+          0.04436709800499709,
+          0.06066932368337633
+        ],
+        "stranded": [
+          0.0008246490761363973,
+          0.0024326603742853142
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 88.04166666666667,
+        "turned back": 6.625,
+        "over budget": 5.191666666666666,
+        "stranded": 0.14166666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.16337728692668183,
+        "p90": 0.851979887813875,
+        "p99": 1.6507979297893347
+      },
+      "faults_mean": 0.267,
+      "faults_expected": 0.2669049637978447,
+      "faults_z": 0.02015122120210863,
+      "hours_mean": 4.333156023736524,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8804166666666666,
+        "turned back": 0.06625,
+        "over budget": 0.051916666666666667,
+        "stranded": 0.0014166666666666668
+      },
+      "ci95": {
+        "within budget": [
+          0.8653962053853793,
+          0.8939663624425199
+        ],
+        "turned back": [
+          0.05840650601214169,
+          0.07506283902567405
+        ],
+        "over budget": [
+          0.04436709800499709,
+          0.06066932368337633
+        ],
+        "stranded": [
+          0.0008246490761363973,
+          0.0024326603742853142
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 88.04166666666667,
+        "turned back": 6.625,
+        "over budget": 5.191666666666666,
+        "stranded": 0.14166666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.5,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.17942833631846944,
+        "p90": 0.944524795136328,
+        "p99": 2.046571672777931
+      },
+      "faults_mean": 0.3819166666666667,
+      "faults_expected": 0.37841932578578963,
+      "faults_z": 0.6227904346207347,
+      "hours_mean": 5.432067982993398,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8306666666666667,
+        "turned back": 0.08666666666666667,
+        "over budget": 0.07941666666666666,
+        "stranded": 0.00325
+      },
+      "ci95": {
+        "within budget": [
+          0.8111951976034029,
+          0.8485050624029173
+        ],
+        "turned back": [
+          0.07672226865011478,
+          0.09776352969251317
+        ],
+        "over budget": [
+          0.06973020670907987,
+          0.09031806606428927
+        ],
+        "stranded": [
+          0.0021002310388218252,
+          0.005026038352834378
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 83.06666666666666,
+        "turned back": 8.666666666666666,
+        "over budget": 7.941666666666666,
+        "stranded": 0.325,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 960,
+          "within budget": 0.325,
+          "turned back": 0.2760416666666667,
+          "over budget": 0.3770833333333333,
+          "stranded": 0.021875
+        },
+        "aware_accepts": {
+          "sorties": 11040,
+          "within budget": 0.8746376811594203,
+          "turned back": 0.07019927536231885,
+          "over budget": 0.05353260869565218,
+          "stranded": 0.0016304347826086956
+        }
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.5,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.92,
+      "sorties": 11040,
+      "drawdown_vs_budget": {
+        "p50": 0.17151281741028024,
+        "p90": 0.8568562469291294,
+        "p99": 1.6225127925501526
+      },
+      "faults_mean": 0.25733695652173916,
+      "faults_expected": 0.2594394615336759,
+      "faults_z": -0.4337141180213372,
+      "hours_mean": 4.008889749235697,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8785326086956522,
+        "turned back": 0.06277173913043478,
+        "over budget": 0.057518115942028984,
+        "stranded": 0.001177536231884058
+      },
+      "ci95": {
+        "within budget": [
+          0.8627919037102013,
+          0.892692109923006
+        ],
+        "turned back": [
+          0.05498013419509351,
+          0.0715839032227912
+        ],
+        "over budget": [
+          0.049283568757870946,
+          0.0670315252739541
+        ],
+        "stranded": [
+          0.0006415066014560779,
+          0.002160492824542307
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 80.825,
+        "turned back": 5.775,
+        "over budget": 5.291666666666667,
+        "stranded": 0.10833333333333334,
+        "declined": 7.9999999999999964
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.19661982417292703,
+        "p90": 1.0421987238106056,
+        "p99": 2.411596303168967
+      },
+      "faults_mean": 0.4885,
+      "faults_expected": 0.4839432247650361,
+      "faults_z": 0.7175481074509686,
+      "hours_mean": 6.438332322071087,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.79025,
+        "turned back": 0.10033333333333333,
+        "over budget": 0.102,
+        "stranded": 0.007416666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.7681759365233247,
+          0.8107400426088818
+        ],
+        "turned back": [
+          0.08904349089897959,
+          0.11287724631001433
+        ],
+        "over budget": [
+          0.09122419214162045,
+          0.11388917420198796
+        ],
+        "stranded": [
+          0.005256684740461072,
+          0.010454861193223211
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 79.025,
+        "turned back": 10.033333333333333,
+        "over budget": 10.2,
+        "stranded": 0.7416666666666667,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1200,
+          "within budget": 0.25166666666666665,
+          "turned back": 0.31666666666666665,
+          "over budget": 0.39416666666666667,
+          "stranded": 0.0375
+        },
+        "aware_accepts": {
+          "sorties": 10800,
+          "within budget": 0.8500925925925926,
+          "turned back": 0.07629629629629629,
+          "over budget": 0.06953703703703704,
+          "stranded": 0.004074074074074074
+        }
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.9,
+      "sorties": 10800,
+      "drawdown_vs_budget": {
+        "p50": 0.1669392346262586,
+        "p90": 0.8589877994529951,
+        "p99": 1.647561382652872
+      },
+      "faults_mean": 0.2772222222222222,
+      "faults_expected": 0.2768320020906457,
+      "faults_z": 0.07707497667287891,
+      "hours_mean": 4.1488571770907665,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.875462962962963,
+        "turned back": 0.06675925925925925,
+        "over budget": 0.05620370370370371,
+        "stranded": 0.001574074074074074
+      },
+      "ci95": {
+        "within budget": [
+          0.8593125819631637,
+          0.8899966783007114
+        ],
+        "turned back": [
+          0.05840491351210504,
+          0.07621190194431933
+        ],
+        "over budget": [
+          0.04820336611749004,
+          0.06544056747143778
+        ],
+        "stranded": [
+          0.0008765069520521422,
+          0.002825229420610165
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 78.79166666666667,
+        "turned back": 6.008333333333334,
+        "over budget": 5.058333333333334,
+        "stranded": 0.14166666666666666,
+        "declined": 9.999999999999998
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 2.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.26305554177943824,
+        "p90": 1.398532217166308,
+        "p99": 2.6716316481266684
+      },
+      "faults_mean": 0.6719166666666667,
+      "faults_expected": 0.6742267066332865,
+      "faults_z": -0.3081819091195323,
+      "hours_mean": 8.159013074420441,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.7240833333333333,
+        "turned back": 0.12241666666666666,
+        "over budget": 0.13633333333333333,
+        "stranded": 0.017166666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.6983087228602336,
+          0.7484491539403086
+        ],
+        "turned back": [
+          0.10880607115776986,
+          0.1374671969670818
+        ],
+        "over budget": [
+          0.12438357559717603,
+          0.14923546109652666
+        ],
+        "stranded": [
+          0.013053197139817639,
+          0.02254680515210209
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 72.40833333333333,
+        "turned back": 12.241666666666667,
+        "over budget": 13.633333333333333,
+        "stranded": 1.7166666666666666,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1680,
+          "within budget": 0.1630952380952381,
+          "turned back": 0.3875,
+          "over budget": 0.38333333333333336,
+          "stranded": 0.06607142857142857
+        },
+        "aware_accepts": {
+          "sorties": 10320,
+          "within budget": 0.815406976744186,
+          "turned back": 0.07926356589147286,
+          "over budget": 0.09612403100775194,
+          "stranded": 0.009205426356589148
+        }
+      }
+    },
+    {
+      "scenario": "main",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 2.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.86,
+      "sorties": 10320,
+      "drawdown_vs_budget": {
+        "p50": 0.15558287464581771,
+        "p90": 0.8552189267891619,
+        "p99": 1.6806377331407383
+      },
+      "faults_mean": 0.30213178294573645,
+      "faults_expected": 0.30784042026547476,
+      "faults_z": -1.0452242553761413,
+      "hours_mean": 4.296217977993818,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8734496124031008,
+        "turned back": 0.07189922480620155,
+        "over budget": 0.05290697674418605,
+        "stranded": 0.0017441860465116279
+      },
+      "ci95": {
+        "within budget": [
+          0.8571780766000683,
+          0.8881093341263806
+        ],
+        "turned back": [
+          0.06269312564366938,
+          0.08233842783413517
+        ],
+        "over budget": [
+          0.04532826322924131,
+          0.061670966747812576
+        ],
+        "stranded": [
+          0.0009933192399088932,
+          0.003060906690051873
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 75.11666666666666,
+        "turned back": 6.183333333333334,
+        "over budget": 4.55,
+        "stranded": 0.15,
+        "declined": 14.000000000000002
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.0,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.2690794524709773,
+        "p90": 0.8409666047484079,
+        "p99": 2.345854154123834
+      },
+      "faults_mean": 0.9116666666666666,
+      "faults_expected": 0.9108189112576114,
+      "faults_z": 0.09730724410970555,
+      "hours_mean": 5.843461139072007,
+      "stranded_after_waiting": 20,
+      "share": {
+        "within budget": 0.8450833333333333,
+        "turned back": 0.07875,
+        "over budget": 0.06866666666666667,
+        "stranded": 0.0075
+      },
+      "ci95": {
+        "within budget": [
+          0.8262006079290903,
+          0.8622565453400414
+        ],
+        "turned back": [
+          0.06732595734962829,
+          0.09192145506393365
+        ],
+        "over budget": [
+          0.06016069789153747,
+          0.07827511041817906
+        ],
+        "stranded": [
+          0.004378726520184534,
+          0.012817557215941178
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 84.50833333333334,
+        "turned back": 7.875,
+        "over budget": 6.866666666666666,
+        "stranded": 0.75,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.0,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.2690794524709773,
+        "p90": 0.8409666047484079,
+        "p99": 2.345854154123834
+      },
+      "faults_mean": 0.9116666666666666,
+      "faults_expected": 0.9108189112576114,
+      "faults_z": 0.09730724410970555,
+      "hours_mean": 5.843461139072007,
+      "stranded_after_waiting": 20,
+      "share": {
+        "within budget": 0.8450833333333333,
+        "turned back": 0.07875,
+        "over budget": 0.06866666666666667,
+        "stranded": 0.0075
+      },
+      "ci95": {
+        "within budget": [
+          0.8262006079290903,
+          0.8622565453400414
+        ],
+        "turned back": [
+          0.06732595734962829,
+          0.09192145506393365
+        ],
+        "over budget": [
+          0.06016069789153747,
+          0.07827511041817906
+        ],
+        "stranded": [
+          0.004378726520184534,
+          0.012817557215941178
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 84.50833333333334,
+        "turned back": 7.875,
+        "over budget": 6.866666666666666,
+        "stranded": 0.75,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.0,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.39109067306427686,
+        "p90": 1.3320952340306422,
+        "p99": 2.6747924734092785
+      },
+      "faults_mean": 1.61175,
+      "faults_expected": 1.6137157790048087,
+      "faults_z": -0.16951642804032077,
+      "hours_mean": 9.228890755040467,
+      "stranded_after_waiting": 20,
+      "share": {
+        "within budget": 0.6978333333333333,
+        "turned back": 0.11141666666666666,
+        "over budget": 0.16141666666666668,
+        "stranded": 0.029333333333333333
+      },
+      "ci95": {
+        "within budget": [
+          0.6704202628389827,
+          0.7239052991980023
+        ],
+        "turned back": [
+          0.09688171118062687,
+          0.1278236304347539
+        ],
+        "over budget": [
+          0.14694607595108738,
+          0.1770165558645299
+        ],
+        "stranded": [
+          0.02156491599990712,
+          0.03978640504556861
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 69.78333333333333,
+        "turned back": 11.141666666666667,
+        "over budget": 16.141666666666666,
+        "stranded": 2.933333333333333,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1300,
+          "within budget": 0.17307692307692307,
+          "turned back": 0.5230769230769231,
+          "over budget": 0.26384615384615384,
+          "stranded": 0.04
+        },
+        "aware_accepts": {
+          "sorties": 10700,
+          "within budget": 0.761588785046729,
+          "turned back": 0.061401869158878505,
+          "over budget": 0.14897196261682244,
+          "stranded": 0.028037383177570093
+        }
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.0,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.8916666666666667,
+      "sorties": 10700,
+      "drawdown_vs_budget": {
+        "p50": 0.3138776598039479,
+        "p90": 0.8781447533483727,
+        "p99": 2.668336129409798
+      },
+      "faults_mean": 0.9753271028037384,
+      "faults_expected": 0.974791469560589,
+      "faults_z": 0.056118176642315526,
+      "hours_mean": 6.007807051360884,
+      "stranded_after_waiting": 20,
+      "share": {
+        "within budget": 0.8282242990654206,
+        "turned back": 0.08644859813084112,
+        "over budget": 0.07327102803738318,
+        "stranded": 0.01205607476635514
+      },
+      "ci95": {
+        "within budget": [
+          0.8068328858596668,
+          0.8476939942735716
+        ],
+        "turned back": [
+          0.07385876847427444,
+          0.10095054602605827
+        ],
+        "over budget": [
+          0.06400762520702716,
+          0.08375509898467956
+        ],
+        "stranded": [
+          0.007594268671468786,
+          0.019088870994659293
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 73.85,
+        "turned back": 7.708333333333334,
+        "over budget": 6.533333333333334,
+        "stranded": 1.075,
+        "declined": 10.833333333333329
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -0.5,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.24878764308702422,
+        "p90": 0.8367059626257491,
+        "p99": 2.2216364319182667
+      },
+      "faults_mean": 0.90425,
+      "faults_expected": 0.9080467264889256,
+      "faults_z": -0.4364613953339933,
+      "hours_mean": 5.645787574777831,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8501666666666666,
+        "turned back": 0.07666666666666666,
+        "over budget": 0.06733333333333333,
+        "stranded": 0.005833333333333334
+      },
+      "ci95": {
+        "within budget": [
+          0.8314713825426502,
+          0.8671194777212247
+        ],
+        "turned back": [
+          0.06528706985651171,
+          0.08983909789473575
+        ],
+        "over budget": [
+          0.05849186102582467,
+          0.07740138898061356
+        ],
+        "stranded": [
+          0.003486996844676236,
+          0.009743040584258247
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 85.01666666666667,
+        "turned back": 7.666666666666667,
+        "over budget": 6.733333333333333,
+        "stranded": 0.5833333333333334,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -0.5,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.24878764308702422,
+        "p90": 0.8367059626257491,
+        "p99": 2.2216364319182667
+      },
+      "faults_mean": 0.90425,
+      "faults_expected": 0.9080467264889256,
+      "faults_z": -0.4364613953339933,
+      "hours_mean": 5.645787574777831,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8501666666666666,
+        "turned back": 0.07666666666666666,
+        "over budget": 0.06733333333333333,
+        "stranded": 0.005833333333333334
+      },
+      "ci95": {
+        "within budget": [
+          0.8314713825426502,
+          0.8671194777212247
+        ],
+        "turned back": [
+          0.06528706985651171,
+          0.08983909789473575
+        ],
+        "over budget": [
+          0.05849186102582467,
+          0.07740138898061356
+        ],
+        "stranded": [
+          0.003486996844676236,
+          0.009743040584258247
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 85.01666666666667,
+        "turned back": 7.666666666666667,
+        "over budget": 6.733333333333333,
+        "stranded": 0.5833333333333334,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -0.5,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.38842313425458486,
+        "p90": 1.2985669459520726,
+        "p99": 2.674625986287908
+      },
+      "faults_mean": 1.58675,
+      "faults_expected": 1.5976287103258329,
+      "faults_z": -0.9428228674786652,
+      "hours_mean": 8.947004127392121,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.70225,
+        "turned back": 0.11516666666666667,
+        "over budget": 0.15816666666666668,
+        "stranded": 0.024416666666666666
+      },
+      "ci95": {
+        "within budget": [
+          0.6750548198776211,
+          0.728085954779843
+        ],
+        "turned back": [
+          0.09965472591329907,
+          0.13273717360931042
+        ],
+        "over budget": [
+          0.1444724642839966,
+          0.1728965843373347
+        ],
+        "stranded": [
+          0.01817802063981376,
+          0.03272503425120013
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 70.225,
+        "turned back": 11.516666666666667,
+        "over budget": 15.816666666666666,
+        "stranded": 2.441666666666667,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1440,
+          "within budget": 0.15555555555555556,
+          "turned back": 0.5416666666666666,
+          "over budget": 0.24722222222222223,
+          "stranded": 0.05555555555555555
+        },
+        "aware_accepts": {
+          "sorties": 10560,
+          "within budget": 0.7767992424242425,
+          "turned back": 0.05700757575757576,
+          "over budget": 0.14602272727272728,
+          "stranded": 0.020170454545454547
+        }
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2023",
+      "speed_cm_s": 22.22,
+      "season_deg": -0.5,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.88,
+      "sorties": 10560,
+      "drawdown_vs_budget": {
+        "p50": 0.26089276895329117,
+        "p90": 0.8524959646476606,
+        "p99": 2.382044603447045
+      },
+      "faults_mean": 0.9407196969696969,
+      "faults_expected": 0.9439403626105256,
+      "faults_z": -0.340647590037074,
+      "hours_mean": 5.636793167255937,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8448863636363636,
+        "turned back": 0.07774621212121212,
+        "over budget": 0.07083333333333333,
+        "stranded": 0.006534090909090909
+      },
+      "ci95": {
+        "within budget": [
+          0.8244913769712514,
+          0.8633042818550298
+        ],
+        "turned back": [
+          0.06544860853254658,
+          0.09212671586470772
+        ],
+        "over budget": [
+          0.0615816643497361,
+          0.08135442271796631
+        ],
+        "stranded": [
+          0.004010098639416612,
+          0.010629752025258286
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 74.35,
+        "turned back": 6.841666666666667,
+        "over budget": 6.233333333333333,
+        "stranded": 0.575,
+        "declined": 12.0
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.0,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.20109119553384247,
+        "p90": 0.9319311519401693,
+        "p99": 2.0604039653885096
+      },
+      "faults_mean": 0.31183333333333335,
+      "faults_expected": 0.31127214373301926,
+      "faults_z": 0.11018693658503015,
+      "hours_mean": 5.055596731664712,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8491666666666666,
+        "turned back": 0.07141666666666667,
+        "over budget": 0.0755,
+        "stranded": 0.003916666666666666
+      },
+      "ci95": {
+        "within budget": [
+          0.8322276737420546,
+          0.8646735247673802
+        ],
+        "turned back": [
+          0.06363370490678064,
+          0.08007015252599356
+        ],
+        "over budget": [
+          0.06575042312846428,
+          0.08656131228855794
+        ],
+        "stranded": [
+          0.0023715538303630897,
+          0.00646192967148547
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 84.91666666666667,
+        "turned back": 7.141666666666667,
+        "over budget": 7.55,
+        "stranded": 0.39166666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.0,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.20109119553384247,
+        "p90": 0.9319311519401693,
+        "p99": 2.0604039653885096
+      },
+      "faults_mean": 0.31183333333333335,
+      "faults_expected": 0.31127214373301926,
+      "faults_z": 0.11018693658503015,
+      "hours_mean": 5.055596731664712,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8491666666666666,
+        "turned back": 0.07141666666666667,
+        "over budget": 0.0755,
+        "stranded": 0.003916666666666666
+      },
+      "ci95": {
+        "within budget": [
+          0.8322276737420546,
+          0.8646735247673802
+        ],
+        "turned back": [
+          0.06363370490678064,
+          0.08007015252599356
+        ],
+        "over budget": [
+          0.06575042312846428,
+          0.08656131228855794
+        ],
+        "stranded": [
+          0.0023715538303630897,
+          0.00646192967148547
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 84.91666666666667,
+        "turned back": 7.141666666666667,
+        "over budget": 7.55,
+        "stranded": 0.39166666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.0,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.2600730461568575,
+        "p90": 1.3299375555348307,
+        "p99": 2.6692631540086458
+      },
+      "faults_mean": 0.562,
+      "faults_expected": 0.5619673913016235,
+      "faults_z": 0.004765061702977835,
+      "hours_mean": 7.412463759812889,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.7464166666666666,
+        "turned back": 0.10908333333333334,
+        "over budget": 0.13116666666666665,
+        "stranded": 0.013333333333333334
+      },
+      "ci95": {
+        "within budget": [
+          0.722492899776204,
+          0.7689375761585081
+        ],
+        "turned back": [
+          0.09775748163205908,
+          0.12154459178771268
+        ],
+        "over budget": [
+          0.11817178238691645,
+          0.1453550003532234
+        ],
+        "stranded": [
+          0.009507202691596196,
+          0.018670248356223315
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 74.64166666666667,
+        "turned back": 10.908333333333333,
+        "over budget": 13.116666666666667,
+        "stranded": 1.3333333333333333,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1700,
+          "within budget": 0.24941176470588236,
+          "turned back": 0.2994117647058824,
+          "over budget": 0.4052941176470588,
+          "stranded": 0.04588235294117647
+        },
+        "aware_accepts": {
+          "sorties": 10300,
+          "within budget": 0.8284466019417476,
+          "turned back": 0.07766990291262135,
+          "over budget": 0.08592233009708738,
+          "stranded": 0.007961165048543689
+        }
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -1.0,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.8583333333333333,
+      "sorties": 10300,
+      "drawdown_vs_budget": {
+        "p50": 0.2021948976617031,
+        "p90": 0.9202612036742259,
+        "p99": 2.0599256325753466
+      },
+      "faults_mean": 0.309126213592233,
+      "faults_expected": 0.31110246676688263,
+      "faults_z": -0.3595915399410274,
+      "hours_mean": 4.635611536040077,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8553398058252427,
+        "turned back": 0.06990291262135923,
+        "over budget": 0.07058252427184467,
+        "stranded": 0.004174757281553398
+      },
+      "ci95": {
+        "within budget": [
+          0.8377901554846502,
+          0.871282458716181
+        ],
+        "turned back": [
+          0.061519594955063,
+          0.07933206084474638
+        ],
+        "over budget": [
+          0.060536331019783285,
+          0.08215012888050921
+        ],
+        "stranded": [
+          0.0026946452085567446,
+          0.006462595609188733
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 73.41666666666666,
+        "turned back": 6.0,
+        "over budget": 6.058333333333333,
+        "stranded": 0.3583333333333333,
+        "declined": 14.166666666666671
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -0.5,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.18415379327637132,
+        "p90": 0.9081353966632405,
+        "p99": 1.8614526201798434
+      },
+      "faults_mean": 0.3055,
+      "faults_expected": 0.3008221418421321,
+      "faults_z": 0.9342923061336249,
+      "hours_mean": 4.929930053179992,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.85775,
+        "turned back": 0.0705,
+        "over budget": 0.06908333333333333,
+        "stranded": 0.0026666666666666666
+      },
+      "ci95": {
+        "within budget": [
+          0.8413610562422071,
+          0.8727019785092596
+        ],
+        "turned back": [
+          0.06243460464582132,
+          0.07951892718218323
+        ],
+        "over budget": [
+          0.05973842983903907,
+          0.07976605091558159
+        ],
+        "stranded": [
+          0.001309116856998908,
+          0.005424344831368668
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 85.775,
+        "turned back": 7.05,
+        "over budget": 6.908333333333333,
+        "stranded": 0.26666666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -0.5,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.18415379327637132,
+        "p90": 0.9081353966632405,
+        "p99": 1.8614526201798434
+      },
+      "faults_mean": 0.3055,
+      "faults_expected": 0.3008221418421321,
+      "faults_z": 0.9342923061336249,
+      "hours_mean": 4.929930053179992,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.85775,
+        "turned back": 0.0705,
+        "over budget": 0.06908333333333333,
+        "stranded": 0.0026666666666666666
+      },
+      "ci95": {
+        "within budget": [
+          0.8413610562422071,
+          0.8727019785092596
+        ],
+        "turned back": [
+          0.06243460464582132,
+          0.07951892718218323
+        ],
+        "over budget": [
+          0.05973842983903907,
+          0.07976605091558159
+        ],
+        "stranded": [
+          0.001309116856998908,
+          0.005424344831368668
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 85.775,
+        "turned back": 7.05,
+        "over budget": 6.908333333333333,
+        "stranded": 0.26666666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -0.5,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.24083077768955824,
+        "p90": 1.145191776319503,
+        "p99": 2.5745219577071414
+      },
+      "faults_mean": 0.5360833333333334,
+      "faults_expected": 0.5425099308274202,
+      "faults_z": -0.9558018727584549,
+      "hours_mean": 7.10804173553549,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.7664166666666666,
+        "turned back": 0.10608333333333334,
+        "over budget": 0.11833333333333333,
+        "stranded": 0.009166666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.7433650090922241,
+          0.7879882969564056
+        ],
+        "turned back": [
+          0.09455368682892676,
+          0.11883436138102013
+        ],
+        "over budget": [
+          0.1058564483804984,
+          0.1320636142791059
+        ],
+        "stranded": [
+          0.006300872019992269,
+          0.013318426822246493
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 76.64166666666667,
+        "turned back": 10.608333333333333,
+        "over budget": 11.833333333333334,
+        "stranded": 0.9166666666666666,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1380,
+          "within budget": 0.2710144927536232,
+          "turned back": 0.29492753623188406,
+          "over budget": 0.39710144927536234,
+          "stranded": 0.03695652173913044
+        },
+        "aware_accepts": {
+          "sorties": 10620,
+          "within budget": 0.8307909604519774,
+          "turned back": 0.0815442561205273,
+          "over budget": 0.08210922787193974,
+          "stranded": 0.005555555555555556
+        }
+      }
+    },
+    {
+      "scenario": "season",
+      "rate": "2024",
+      "speed_cm_s": 22.22,
+      "season_deg": -0.5,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.885,
+      "sorties": 10620,
+      "drawdown_vs_budget": {
+        "p50": 0.1933730299723209,
+        "p90": 0.9089137089710979,
+        "p99": 1.8689097322424169
+      },
+      "faults_mean": 0.3096045197740113,
+      "faults_expected": 0.3100034394782228,
+      "faults_z": -0.07383537595305115,
+      "hours_mean": 4.636461947711729,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8550847457627119,
+        "turned back": 0.07250470809792843,
+        "over budget": 0.06939736346516008,
+        "stranded": 0.0030131826741996233
+      },
+      "ci95": {
+        "within budget": [
+          0.8376161100854653,
+          0.8709636682907407
+        ],
+        "turned back": [
+          0.06387971495334589,
+          0.08219199417833585
+        ],
+        "over budget": [
+          0.059705910136330635,
+          0.08052720959000188
+        ],
+        "stranded": [
+          0.0018529497487901774,
+          0.004896337011298003
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 75.675,
+        "turned back": 6.416666666666667,
+        "over budget": 6.141666666666667,
+        "stranded": 0.26666666666666666,
+        "declined": 11.5
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2023",
+      "speed_cm_s": 2.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.35211883877073963,
+        "p90": 0.9821887970200323,
+        "p99": 2.69830665105952
+      },
+      "faults_mean": 0.4701666666666667,
+      "faults_expected": 0.47156131251176975,
+      "faults_z": -0.22247718278343623,
+      "hours_mean": 8.877733507107914,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8575,
+        "turned back": 0.04525,
+        "over budget": 0.058333333333333334,
+        "stranded": 0.03891666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.8352360809280868,
+          0.8771978021822862
+        ],
+        "turned back": [
+          0.03764691647071882,
+          0.05430194205135471
+        ],
+        "over budget": [
+          0.048048946076180925,
+          0.07065560658507344
+        ],
+        "stranded": [
+          0.02709550212071027,
+          0.05560040764034148
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 85.75,
+        "turned back": 4.525,
+        "over budget": 5.833333333333333,
+        "stranded": 3.8916666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2023",
+      "speed_cm_s": 2.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.35211883877073963,
+        "p90": 0.9821887970200323,
+        "p99": 2.69830665105952
+      },
+      "faults_mean": 0.4701666666666667,
+      "faults_expected": 0.47156131251176975,
+      "faults_z": -0.22247718278343623,
+      "hours_mean": 8.877733507107914,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8575,
+        "turned back": 0.04525,
+        "over budget": 0.058333333333333334,
+        "stranded": 0.03891666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.8352360809280868,
+          0.8771978021822862
+        ],
+        "turned back": [
+          0.03764691647071882,
+          0.05430194205135471
+        ],
+        "over budget": [
+          0.048048946076180925,
+          0.07065560658507344
+        ],
+        "stranded": [
+          0.02709550212071027,
+          0.05560040764034148
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 85.75,
+        "turned back": 4.525,
+        "over budget": 5.833333333333333,
+        "stranded": 3.8916666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2023",
+      "speed_cm_s": 2.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.40218732870538243,
+        "p90": 1.2476265027431708,
+        "p99": 2.697880719717978
+      },
+      "faults_mean": 0.81775,
+      "faults_expected": 0.8248685148369997,
+      "faults_z": -0.8585936142752257,
+      "hours_mean": 10.281053060526194,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.7888333333333334,
+        "turned back": 0.06508333333333334,
+        "over budget": 0.09783333333333333,
+        "stranded": 0.04825
+      },
+      "ci95": {
+        "within budget": [
+          0.7632572804362545,
+          0.8123257235342667
+        ],
+        "turned back": [
+          0.05508582731790427,
+          0.07674791003076725
+        ],
+        "over budget": [
+          0.08520752758332448,
+          0.11210073571679444
+        ],
+        "stranded": [
+          0.035224030642544236,
+          0.06576466058154562
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 78.88333333333334,
+        "turned back": 6.508333333333334,
+        "over budget": 9.783333333333333,
+        "stranded": 4.825,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 620,
+          "within budget": 0.33064516129032256,
+          "turned back": 0.36612903225806454,
+          "over budget": 0.267741935483871,
+          "stranded": 0.035483870967741936
+        },
+        "aware_accepts": {
+          "sorties": 11380,
+          "within budget": 0.8137961335676626,
+          "turned back": 0.04868189806678383,
+          "over budget": 0.08857644991212654,
+          "stranded": 0.04894551845342707
+        }
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2023",
+      "speed_cm_s": 2.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.9483333333333334,
+      "sorties": 11380,
+      "drawdown_vs_budget": {
+        "p50": 0.34682543362713675,
+        "p90": 0.9929959971620339,
+        "p99": 2.6961744203681843
+      },
+      "faults_mean": 0.5462214411247803,
+      "faults_expected": 0.5461061021795766,
+      "faults_z": 0.01664978354081422,
+      "hours_mean": 8.80555920796912,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8469244288224956,
+        "turned back": 0.0546572934973638,
+        "over budget": 0.056678383128295255,
+        "stranded": 0.04173989455184534
+      },
+      "ci95": {
+        "within budget": [
+          0.8235472816241557,
+          0.8677020101240657
+        ],
+        "turned back": [
+          0.04500627876458929,
+          0.06623430940620889
+        ],
+        "over budget": [
+          0.0466218055328855,
+          0.06874779479078358
+        ],
+        "stranded": [
+          0.029303605375725156,
+          0.05913255963310375
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 80.31666666666668,
+        "turned back": 5.183333333333334,
+        "over budget": 5.375000000000001,
+        "stranded": 3.9583333333333335,
+        "declined": 5.166666666666664
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2023",
+      "speed_cm_s": 5.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.28637747920291146,
+        "p90": 0.8691154926059284,
+        "p99": 2.672535358145762
+      },
+      "faults_mean": 0.6483333333333333,
+      "faults_expected": 0.6463528214525095,
+      "faults_z": 0.2698567282026748,
+      "hours_mean": 6.823140674736159,
+      "stranded_after_waiting": 1,
+      "share": {
+        "within budget": 0.8598333333333333,
+        "turned back": 0.069,
+        "over budget": 0.056416666666666664,
+        "stranded": 0.01475
+      },
+      "ci95": {
+        "within budget": [
+          0.8400866140179705,
+          0.87749722338633
+        ],
+        "turned back": [
+          0.05844649138136551,
+          0.08129459159913377
+        ],
+        "over budget": [
+          0.04787432415302329,
+          0.06637698083721193
+        ],
+        "stranded": [
+          0.008949736183767846,
+          0.024217517309378406
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 85.98333333333333,
+        "turned back": 6.9,
+        "over budget": 5.641666666666667,
+        "stranded": 1.475,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2023",
+      "speed_cm_s": 5.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.28637747920291146,
+        "p90": 0.8691154926059284,
+        "p99": 2.672535358145762
+      },
+      "faults_mean": 0.6483333333333333,
+      "faults_expected": 0.6463528214525095,
+      "faults_z": 0.2698567282026748,
+      "hours_mean": 6.823140674736159,
+      "stranded_after_waiting": 1,
+      "share": {
+        "within budget": 0.8598333333333333,
+        "turned back": 0.069,
+        "over budget": 0.056416666666666664,
+        "stranded": 0.01475
+      },
+      "ci95": {
+        "within budget": [
+          0.8400866140179705,
+          0.87749722338633
+        ],
+        "turned back": [
+          0.05844649138136551,
+          0.08129459159913377
+        ],
+        "over budget": [
+          0.04787432415302329,
+          0.06637698083721193
+        ],
+        "stranded": [
+          0.008949736183767846,
+          0.024217517309378406
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 85.98333333333333,
+        "turned back": 6.9,
+        "over budget": 5.641666666666667,
+        "stranded": 1.475,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2023",
+      "speed_cm_s": 5.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.3920547617545995,
+        "p90": 1.1627129972815249,
+        "p99": 2.6769873071991066
+      },
+      "faults_mean": 1.1255833333333334,
+      "faults_expected": 1.1316956214547942,
+      "faults_z": -0.6294041803673474,
+      "hours_mean": 8.969461468075135,
+      "stranded_after_waiting": 1,
+      "share": {
+        "within budget": 0.7598333333333334,
+        "turned back": 0.10433333333333333,
+        "over budget": 0.10883333333333334,
+        "stranded": 0.027
+      },
+      "ci95": {
+        "within budget": [
+          0.733455493907207,
+          0.7843682087052765
+        ],
+        "turned back": [
+          0.08974710581740213,
+          0.12097513577187334
+        ],
+        "over budget": [
+          0.09693161268825125,
+          0.12199898406611272
+        ],
+        "stranded": [
+          0.01866294169084089,
+          0.03891368347992302
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 75.98333333333333,
+        "turned back": 10.433333333333334,
+        "over budget": 10.883333333333333,
+        "stranded": 2.7,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 1160,
+          "within budget": 0.21379310344827587,
+          "turned back": 0.4818965517241379,
+          "over budget": 0.23620689655172414,
+          "stranded": 0.06810344827586207
+        },
+        "aware_accepts": {
+          "sorties": 10840,
+          "within budget": 0.8182656826568265,
+          "turned back": 0.06392988929889298,
+          "over budget": 0.0952029520295203,
+          "stranded": 0.022601476014760147
+        }
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2023",
+      "speed_cm_s": 5.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.9033333333333333,
+      "sorties": 10840,
+      "drawdown_vs_budget": {
+        "p50": 0.2777041990042644,
+        "p90": 0.8661489736054905,
+        "p99": 2.6728873266378836
+      },
+      "faults_mean": 0.7033210332103321,
+      "faults_expected": 0.6969552621277627,
+      "faults_z": 0.7938952571780302,
+      "hours_mean": 6.614199199069731,
+      "stranded_after_waiting": 1,
+      "share": {
+        "within budget": 0.8605166051660517,
+        "turned back": 0.0724169741697417,
+        "over budget": 0.0518450184501845,
+        "stranded": 0.01522140221402214
+      },
+      "ci95": {
+        "within budget": [
+          0.8396492405189412,
+          0.8790595250445684
+        ],
+        "turned back": [
+          0.060803106091625654,
+          0.08604594521295861
+        ],
+        "over budget": [
+          0.04316289985531803,
+          0.06216007277936504
+        ],
+        "stranded": [
+          0.009249879261945829,
+          0.02495092583379986
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 77.73333333333332,
+        "turned back": 6.541666666666666,
+        "over budget": 4.683333333333333,
+        "stranded": 1.375,
+        "declined": 9.666666666666668
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2024",
+      "speed_cm_s": 2.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.29610192580977995,
+        "p90": 0.9392885257425078,
+        "p99": 2.697325054295023
+      },
+      "faults_mean": 0.10341666666666667,
+      "faults_expected": 0.10523534869489891,
+      "faults_z": -0.6141388565337619,
+      "hours_mean": 8.319468659367983,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.889,
+        "turned back": 0.02025,
+        "over budget": 0.052833333333333336,
+        "stranded": 0.03791666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.8679259276583288,
+          0.9070714760121655
+        ],
+        "turned back": [
+          0.014297564225928691,
+          0.02860865970897223
+        ],
+        "over budget": [
+          0.042912101316125065,
+          0.06489282001936061
+        ],
+        "stranded": [
+          0.02596892163642387,
+          0.05505063760243439
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 88.9,
+        "turned back": 2.025,
+        "over budget": 5.283333333333333,
+        "stranded": 3.7916666666666665,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2024",
+      "speed_cm_s": 2.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.29610192580977995,
+        "p90": 0.9392885257425078,
+        "p99": 2.697325054295023
+      },
+      "faults_mean": 0.10341666666666667,
+      "faults_expected": 0.10523534869489891,
+      "faults_z": -0.6141388565337619,
+      "hours_mean": 8.319468659367983,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.889,
+        "turned back": 0.02025,
+        "over budget": 0.052833333333333336,
+        "stranded": 0.03791666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.8679259276583288,
+          0.9070714760121655
+        ],
+        "turned back": [
+          0.014297564225928691,
+          0.02860865970897223
+        ],
+        "over budget": [
+          0.042912101316125065,
+          0.06489282001936061
+        ],
+        "stranded": [
+          0.02596892163642387,
+          0.05505063760243439
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 88.9,
+        "turned back": 2.025,
+        "over budget": 5.283333333333333,
+        "stranded": 3.7916666666666665,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2024",
+      "speed_cm_s": 2.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.3064529273179561,
+        "p90": 1.0937361168282975,
+        "p99": 2.6977650715339703
+      },
+      "faults_mean": 0.18433333333333332,
+      "faults_expected": 0.1900515694602074,
+      "faults_z": -1.4368683472765869,
+      "hours_mean": 8.943620101055723,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8545,
+        "turned back": 0.02925,
+        "over budget": 0.0745,
+        "stranded": 0.04175
+      },
+      "ci95": {
+        "within budget": [
+          0.8329319955288509,
+          0.8737058191097696
+        ],
+        "turned back": [
+          0.022892957039873083,
+          0.037304906115080146
+        ],
+        "over budget": [
+          0.06382800160039448,
+          0.08679092510868269
+        ],
+        "stranded": [
+          0.02935366466120188,
+          0.05906287696147435
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 85.45,
+        "turned back": 2.925,
+        "over budget": 7.45,
+        "stranded": 4.175,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 660,
+          "within budget": 0.47424242424242424,
+          "turned back": 0.1590909090909091,
+          "over budget": 0.28939393939393937,
+          "stranded": 0.07727272727272727
+        },
+        "aware_accepts": {
+          "sorties": 11340,
+          "within budget": 0.87663139329806,
+          "turned back": 0.021693121693121695,
+          "over budget": 0.06199294532627866,
+          "stranded": 0.03968253968253968
+        }
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2024",
+      "speed_cm_s": 2.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.945,
+      "sorties": 11340,
+      "drawdown_vs_budget": {
+        "p50": 0.2768879524278966,
+        "p90": 0.916073551052722,
+        "p99": 2.703726109774806
+      },
+      "faults_mean": 0.12019400352733686,
+      "faults_expected": 0.12187316989603504,
+      "faults_z": -0.5122078157384717,
+      "hours_mean": 7.9773073085133985,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8951499118165784,
+        "turned back": 0.017724867724867723,
+        "over budget": 0.0472663139329806,
+        "stranded": 0.039858906525573196
+      },
+      "ci95": {
+        "within budget": [
+          0.8749041292866296,
+          0.9124469702901531
+        ],
+        "turned back": [
+          0.013024821727602803,
+          0.024079560919496118
+        ],
+        "over budget": [
+          0.03881166838804347,
+          0.057452614808272316
+        ],
+        "stranded": [
+          0.027239482648170398,
+          0.0579761816596925
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 84.59166666666667,
+        "turned back": 1.675,
+        "over budget": 4.466666666666667,
+        "stranded": 3.7666666666666666,
+        "declined": 5.500000000000005
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2024",
+      "speed_cm_s": 5.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.30898643587202557,
+        "p90": 0.8876134737413895,
+        "p99": 2.5992694743139424
+      },
+      "faults_mean": 0.1755,
+      "faults_expected": 0.1743067720086727,
+      "faults_z": 0.31308115375715784,
+      "hours_mean": 6.586396444685339,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8871666666666667,
+        "turned back": 0.034833333333333334,
+        "over budget": 0.06883333333333333,
+        "stranded": 0.009166666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.8716026166443557,
+          0.9010582424007035
+        ],
+        "turned back": [
+          0.029482749170635564,
+          0.041113815757635105
+        ],
+        "over budget": [
+          0.059399276660856905,
+          0.07963888554260071
+        ],
+        "stranded": [
+          0.005320862006447041,
+          0.015748127568903963
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 88.71666666666667,
+        "turned back": 3.4833333333333334,
+        "over budget": 6.883333333333334,
+        "stranded": 0.9166666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2024",
+      "speed_cm_s": 5.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 0.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.30898643587202557,
+        "p90": 0.8876134737413895,
+        "p99": 2.5992694743139424
+      },
+      "faults_mean": 0.1755,
+      "faults_expected": 0.1743067720086727,
+      "faults_z": 0.31308115375715784,
+      "hours_mean": 6.586396444685339,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8871666666666667,
+        "turned back": 0.034833333333333334,
+        "over budget": 0.06883333333333333,
+        "stranded": 0.009166666666666667
+      },
+      "ci95": {
+        "within budget": [
+          0.8716026166443557,
+          0.9010582424007035
+        ],
+        "turned back": [
+          0.029482749170635564,
+          0.041113815757635105
+        ],
+        "over budget": [
+          0.059399276660856905,
+          0.07963888554260071
+        ],
+        "stranded": [
+          0.005320862006447041,
+          0.015748127568903963
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 88.71666666666667,
+        "turned back": 3.4833333333333334,
+        "over budget": 6.883333333333334,
+        "stranded": 0.9166666666666666,
+        "declined": 0.0
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2024",
+      "speed_cm_s": 5.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "blind",
+      "targets_offered": 600,
+      "accepted": 1.0,
+      "sorties": 12000,
+      "drawdown_vs_budget": {
+        "p50": 0.33162597020572493,
+        "p90": 1.1072798197225546,
+        "p99": 2.6741863792129474
+      },
+      "faults_mean": 0.31825,
+      "faults_expected": 0.3197247872524953,
+      "faults_z": -0.28571421263604135,
+      "hours_mean": 7.850581080576038,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.82,
+        "turned back": 0.05516666666666667,
+        "over budget": 0.108,
+        "stranded": 0.016833333333333332
+      },
+      "ci95": {
+        "within budget": [
+          0.8004351117357421,
+          0.8380349109520308
+        ],
+        "turned back": [
+          0.04828587415904621,
+          0.06296311111352751
+        ],
+        "over budget": [
+          0.09642212472297733,
+          0.12078225610773911
+        ],
+        "stranded": [
+          0.011034997005739003,
+          0.025599538715842092
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 82.0,
+        "turned back": 5.516666666666667,
+        "over budget": 10.8,
+        "stranded": 1.6833333333333333,
+        "declined": 0.0
+      },
+      "split": {
+        "aware_declines": {
+          "sorties": 880,
+          "within budget": 0.47954545454545455,
+          "turned back": 0.175,
+          "over budget": 0.31363636363636366,
+          "stranded": 0.031818181818181815
+        },
+        "aware_accepts": {
+          "sorties": 11120,
+          "within budget": 0.8469424460431655,
+          "turned back": 0.04568345323741007,
+          "over budget": 0.09172661870503597,
+          "stranded": 0.015647482014388488
+        }
+      }
+    },
+    {
+      "scenario": "speed",
+      "rate": "2024",
+      "speed_cm_s": 5.0,
+      "season_deg": -1.54,
+      "hibernate_W": 43.0,
+      "kappa": 1.0,
+      "planner": "aware",
+      "targets_offered": 600,
+      "accepted": 0.9266666666666666,
+      "sorties": 11120,
+      "drawdown_vs_budget": {
+        "p50": 0.2937229844831928,
+        "p90": 0.8953342035538583,
+        "p99": 2.669966216095589
+      },
+      "faults_mean": 0.1974820143884892,
+      "faults_expected": 0.1958791003310569,
+      "faults_z": 0.38191664006659337,
+      "hours_mean": 6.315956221904022,
+      "stranded_after_waiting": 0,
+      "share": {
+        "within budget": 0.8809352517985611,
+        "turned back": 0.03785971223021583,
+        "over budget": 0.06933453237410071,
+        "stranded": 0.011870503597122302
+      },
+      "ci95": {
+        "within budget": [
+          0.8647197833604467,
+          0.8954420613080021
+        ],
+        "turned back": [
+          0.03167378913592055,
+          0.04519736258711989
+        ],
+        "over budget": [
+          0.06016087252462894,
+          0.07978828587279395
+        ],
+        "stranded": [
+          0.006794871355292059,
+          0.0206586700079798
+        ]
+      },
+      "per_100_offered": {
+        "within budget": 81.63333333333333,
+        "turned back": 3.5083333333333333,
+        "over budget": 6.424999999999999,
+        "stranded": 1.0999999999999999,
+        "declined": 7.333333333333336
+      }
+    }
+  ],
+  "checks": {
+    "fault counts match rate (|z| < 4 in every group)": true,
+    "kappa 0: aware planner identical to blind": true
+  },
+  "limitations": [
+    "Baseline is peak south polar summer (subsolar latitude -1.54 deg); the shoulder season (-1.0 and -0.5 deg) is run at kappa 0 and 1 only.",
+    "Baseline average speed equals VIPER's driving speed (22 cm/s). VIPER is planned at about 1 cm/s speed made good; 5 and 2 cm/s are run at kappa 0 and 1 only. Stopped time is charged at idle load with lights off.",
+    "The planner holds the sun fixed for 2 h between refreshes, and refreshes at once when the rover finds its charging cell has lost the sun.",
+    "Planners do not predict how the sunlight will move, so after long stops a rover can chase a receding sunlit edge and drive much farther home than planned. This affects both planners.",
+    "The rover cannot leave the 16 km map, so targets near the edge have fewer ways back to sunlight; the headline is repeated without targets within 1 km of the edge.",
+    "Confidence ranges treat targets as the independent samples, since runs on one target share the same route.",
+    "The turn-back check uses the rest of the departure plan for the outbound leg and the current plan for the way home.",
+    "Faults are served at the end of the move where they occur, at 100 W idle with lights off, for a fixed 5 h (2023) or 10 h (2024). Recovery never fails.",
+    "Sorties start and end on any cell lit at that moment. Whether it stays lit (NASA's safe havens must have no darkness longer than 50 h) is not checked, so some rovers are caught when their whole reachable area goes dark; these are reported separately as stranded while waiting for the sun.",
+    "When no charging cell can be reached, the rover hibernates where it is and waits for the sun. Hibernation is 43 W (from VIPER's 4.2-day darkness survival); NASA's 50 h darkness limit implies about 87 W, which is run at kappa 0 and 1 only. The two figures are not yet reconciled.",
+    "The coupling-aware planner knows the true kappa exactly; this is its best case.",
+    "Each sortie leaves on a full battery with a 30% budget and no parking time at the target. Stranding means the battery reaches the 20% floor, or the rover is out over 240 h.",
+    "Targets are drawn evenly from shadow the blind planner accepts, at 10 moments of one month, at one site.",
+    "Carried from Phase 2: 40 m grid with 8 neighbours, one pooled q, q between 105 and 170 deg phase interpolated, heater, electronics and headlight power assumed."
+  ]
+}

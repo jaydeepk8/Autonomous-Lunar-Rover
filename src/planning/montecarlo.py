@@ -26,6 +26,8 @@ TIMES = np.arange(0.0, SYNODIC_HOURS, 72.0)   # same moments as Phase 2
 RATES = ("2023", "2024")
 SEED = 11
 OUTCOMES = ("within budget", "turned back", "over budget", "stranded")
+CELL_KM = 0.04
+EDGE_KM = 1.0          # targets closer than this to the map edge are left out of the edge check
 P_HIB_50H = round(usable_Wh() / 50.0, 1)   # hibernation draw NASA's 50 h darkness limit implies
 
 CONFIG = {
@@ -45,6 +47,13 @@ LIMITATIONS = [
     "time is charged at idle load with lights off.",
     "The planner holds the sun fixed for 2 h between refreshes, and refreshes at once "
     "when the rover finds its charging cell has lost the sun.",
+    "Planners do not predict how the sunlight will move, so after long stops a rover can "
+    "chase a receding sunlit edge and drive much farther home than planned. This affects "
+    "both planners.",
+    "The rover cannot leave the 16 km map, so targets near the edge have fewer ways back "
+    "to sunlight; the headline is repeated without targets within 1 km of the edge.",
+    "Confidence ranges treat targets as the independent samples, since runs on one target "
+    "share the same route.",
     "The turn-back check uses the rest of the departure plan for the outbound leg and "
     "the current plan for the way home.",
     "Faults are served at the end of the move where they occur, at 100 W idle with lights "
@@ -217,6 +226,24 @@ def wilson(k, n, z=1.96):
     return (max(c - h, 0.0), min(c + h, 1.0))
 
 
+def target_ci(s, o):
+    """95% range that treats targets, not runs, as the independent samples."""
+    hit = (s.outcome == o)
+    m = hit.groupby([s.hour, s.target]).mean()
+    n_t, share = len(m), float(hit.mean())
+    if n_t < 2 or share in (0.0, 1.0) or m.var() == 0.0:
+        n_eff = n_t
+    else:
+        n_eff = min(max(share * (1.0 - share) / (m.var() / n_t), 1.0), len(s))
+    return list(wilson(share * n_eff, n_eff))
+
+
+def edge_km(df, shape):
+    r, c = df.target // shape[1], df.target % shape[1]
+    d = np.minimum.reduce([r, c, shape[0] - 1 - r, shape[1] - 1 - c])
+    return d * CELL_KM
+
+
 def summarise(df):
     groups = []
     keys = ["scenario", "rate", "speed_cm_s", "season_deg", "hibernate_W", "kappa"]
@@ -245,7 +272,7 @@ def summarise(df):
             for o in OUTCOMES:
                 k = int((s.outcome == o).sum())
                 out["share"][o] = k / n
-                out["ci95"][o] = list(wilson(k, n))
+                out["ci95"][o] = target_ci(s, o)
                 out["per_100_offered"][o] = 100.0 * acc * k / n
             out["per_100_offered"]["declined"] = 100.0 * (1.0 - acc)
             if planner == "blind" and gk[-1] > 0:
@@ -336,15 +363,16 @@ def headline(groups):
         b0, b1, a1 = g[(0.0, "blind")], g[(1.0, "blind")], g.get((1.0, "aware"))
         def pick(x):
             return dict(over=x["share"]["over budget"], stranded=x["share"]["stranded"],
+                        over_ci95=x["ci95"]["over budget"], stranded_ci95=x["ci95"]["stranded"],
                         stranded_waiting=x["stranded_after_waiting"] / x["sorties"])
         out[rate] = dict(blind_kappa0=pick(b0), blind_kappa1=pick(b1),
                          aware_kappa1=None if a1 is None else dict(pick(a1), declined=1.0 - a1["accepted"]))
     return out
 
 
-def print_headline(hl):
+def print_headline(hl, title="HEADLINE  (main scenario: peak summer, 22 cm/s)"):
     print("=" * 100)
-    print("HEADLINE  (main scenario: peak summer, 22 cm/s)")
+    print(title)
     print("=" * 100)
     for rate, h in hl.items():
         b0, b1, a1 = h["blind_kappa0"], h["blind_kappa1"], h["aware_kappa1"]
@@ -354,8 +382,10 @@ def print_headline(hl):
             if x is None:
                 continue
             extra = f", declines {x['declined']:5.1%} of targets" if "declined" in x else ""
-            print(f"    {label}: over budget {x['over']:5.1%}, stranded {x['stranded']:5.1%} "
-                  f"({x['stranded_waiting']:4.1%} waiting for sun){extra}")
+            oc, sc = x["over_ci95"], x["stranded_ci95"]
+            print(f"    {label}: over budget {x['over']:5.1%} ({oc[0]:.1%}-{oc[1]:.1%}), "
+                  f"stranded {x['stranded']:5.1%} ({sc[0]:.1%}-{sc[1]:.1%}), "
+                  f"{x['stranded_waiting']:4.1%} waiting for sun{extra}")
     print()
 
 
@@ -448,12 +478,16 @@ def main():
     print_per_100(groups)
     hl = headline(groups)
     print_headline(hl)
+    inner = df[edge_km(df, terr["passable"].shape) >= EDGE_KM]
+    hl_inner = headline(summarise(inner[inner.scenario == "main"]))
+    print_headline(hl_inner, f"EDGE CHECK  (same, only targets at least {EDGE_KM:g} km inside the map)")
     res = checks(groups, ident)
 
     out = dict(what="Phase 3 sortie Monte Carlo: coupling-blind vs coupling-aware planner, "
                     "PGDA Site04, VIPER-class rover",
                parameters=collect_params(cfg), q_provenance=provenance,
-               sorties=int(len(df)), headline=hl, groups=groups, checks=res,
+               sorties=int(len(df)), headline=hl, headline_inside_edge=dict(min_edge_km=EDGE_KM, **hl_inner),
+               groups=groups, checks=res,
                limitations=LIMITATIONS)
     with open(cfg["out"], "w") as f:
         json.dump(out, f, indent=2)
