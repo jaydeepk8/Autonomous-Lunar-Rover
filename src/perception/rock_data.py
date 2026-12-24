@@ -1,4 +1,4 @@
-# takes the prepared POLAR images to the rock detector
+# feeds the prepared POLAR images to the rock detector
 
 import csv
 import os
@@ -24,7 +24,7 @@ def load_rows():
 
 
 def key(r):
-    return r["terrain"], r["pos"], r["cam"], r["sun"], r["light"], r["exposure_ms"]
+    return r["terrain"], r["pos"], r["cam"], r["sun"], r["folder_light"], r["exposure_ms"]
 
 
 def add_boxes(rows):

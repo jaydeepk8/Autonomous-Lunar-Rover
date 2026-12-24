@@ -16,7 +16,7 @@ import rasterio
 warnings.filterwarnings("ignore", category=rasterio.errors.NotGeoreferencedWarning)
 
 POLAR = os.path.realpath("data/polar")
-STORE = os.path.dirname(POLAR)          
+STORE = os.path.dirname(POLAR)                  # next to the images, so it follows them to C:
 SIM = os.path.join(STORE, "polar_sim")
 OUT = os.path.join(STORE, "rocks")
 SIM_URL = "https://github.com/uwsbel/POLAR-digital"
@@ -26,10 +26,11 @@ W, H = 1936, 1216
 BLACK = 16
 KNEW = np.array([[1991.49, 0, 966.256], [0, 1991.49, 600.347], [0, 0, 1]])
 
-# same exposures and same darkness limit as Phase 1
+# same exposures as Phase 1, plus shorter ones without sun to see how quickly the rover could look
 EXP_SUN = (128, 256, 512, 1024)
-EXP_NOSUN = (2048, 4096, 8192)
+EXP_NOSUN = (512, 1024, 2048, 4096, 8192)
 DARK_MAX_DN = 20.0
+LAMP_RATE = 0.01       # brightness per ms: lamps give 0.03 or more, darkness 0.003 or less
 USABLE = (40, 4000)
 
 # terrains that share rocks stay together; each group is tested by a model trained on the others
@@ -215,6 +216,51 @@ def convert(job):
     return job
 
 
+def fix_lamps(jobs):
+    """Two NASA folders have lights on and off swapped. Trust the photos, not the folder names."""
+    rate = defaultdict(list)
+    sun = defaultdict(list)
+    for j in jobs:
+        k = (j["terrain"], j["pos"])
+        if j["sun"] == "no":
+            rate[(*k, j["folder_light"])].append(j["mean_dn"] / j["exposure_ms"])
+        elif j["exposure_ms"] == 512:
+            sun[(*k, j["folder_light"])].append(j["mean_dn"])
+    lit = {k: np.median(v) > LAMP_RATE for k, v in rate.items()}
+    print("  no-sun brightness per second of exposure (lights on folder, lights off folder)")
+    swapped = set()
+    for t, pos in sorted({k[:2] for k in rate}):
+        on, off = (t, pos, "on"), (t, pos, "off")
+        show = lambda k: f"{np.median(rate[k]) * 1000:6.1f}" if k in rate else "     -"
+        note = ""
+        if lit.get(off) and not lit.get(on, False):
+            swapped.add((t, pos))
+            gap = np.median(sun[on]) - np.median(sun[off]) if sun[on] and sun[off] else np.nan
+            note = "  <- SWAPPED"
+            if np.isfinite(gap):
+                note += f" (in sunlight the 'on' folder is also {abs(gap):.0f} {'darker' if gap < 0 else 'brighter'})"
+        elif on in lit and not lit[on]:
+            note = "  <- lights on folder is dark, left out"
+        print(f"   terrain {int(t):2d} {pos}: {show(on)} {show(off)}{note}")
+    out = []
+    for j in jobs:
+        k = (j["terrain"], j["pos"])
+        if k in swapped:
+            j["light"] = "off" if j["light"] == "on" else "on"
+        if j["sun"] == "no":
+            j["state"] = "headlights" if j["light"] == "on" else "dark"
+            if j["state"] == "headlights" and j["mean_dn"] / j["exposure_ms"] <= LAMP_RATE:
+                continue
+        out.append(j)
+    print()
+    return out
+
+
+def label_key(j):
+    # label files are named after the folder, so they keep the folder's light
+    return j["terrain"], j["pos"], j["cam"], j["sun"], j["folder_light"], j["exposure_ms"]
+
+
 def list_images(labels):
     jobs = []
     for folder in sorted(os.listdir(POLAR)):
@@ -235,7 +281,7 @@ def list_images(labels):
                 key = (t, pos, cam, sun, light, exp)
                 jobs.append(dict(name=f"{t}_{pos}_{light}_{sun}_{cam}_{exp:04d}", src=src, terrain=t,
                                  group=GROUP_OF.get(t, "none"), pos=pos, cam=cam, sun=sun, light=light,
-                                 exposure_ms=exp, state=state, labelled=int(key in labels)))
+                                 folder_light=light, exposure_ms=exp, state=state, labelled=int(key in labels)))
     return jobs
 
 
@@ -264,7 +310,7 @@ def preview(jobs, truth, labels, path="figures/rock_labels.png"):
             if c:
                 j = max(c, key=lambda j: j["usable"])
                 im = cv2.cvtColor(cv2.imread(os.path.join(OUT, "images", j["name"] + ".jpg"), 0), cv2.COLOR_GRAY2BGR)
-                own = labels.get((t, "A", "L", sun, light, j["exposure_ms"]), [])
+                own = labels.get(label_key(j), [])
                 for b in truth.get((t, "A", "L"), []):
                     cv2.rectangle(im, *[(int(b[k]), int(b[k + 1])) for k in (0, 2)], (0, 200, 90), 5)
                 for b in own:
@@ -306,6 +352,8 @@ def main():
     if not done:
         sys.exit("no images converted")
 
+    done = fix_lamps(done)
+
     # a dark frame that is not dark had stray light in it (same rule as Phase 1)
     for j in done:
         j["stray_light"] = int(j["state"] == "dark" and j["mean_dn"] > DARK_MAX_DN)
@@ -322,7 +370,7 @@ def main():
         j["test"] = int(j["cam"] == "L" and not j["stray_light"])
         if j["train"]:
             write_yolo(os.path.join(OUT, "labels", j["name"] + ".txt"),
-                       labels[(j["terrain"], j["pos"], j["cam"], j["sun"], j["light"], j["exposure_ms"])])
+                       labels[label_key(j)])
 
     # every rock seen by the left camera, with its distance and height from NASA's laser map
     rocks = []
@@ -351,7 +399,7 @@ def main():
     print(f"  {'group':<6s} {'terrains':<12s} {'train on':>9s} {'boxes':>7s} | tested on: {'sun':>5s} {'headlights':>11s} {'dark':>5s} {'rocks':>6s}")
     for g, ts in GROUPS.items():
         tr = [j for j in done if j["train"] and j["group"] != g]
-        n = sum(len(labels[(j["terrain"], j["pos"], j["cam"], j["sun"], j["light"], j["exposure_ms"])]) for j in tr)
+        n = sum(len(labels[label_key(j)]) for j in tr)
         te = [j for j in done if j["test"] and j["best_exposure"] and j["group"] == g]
         c = [sum(j["state"] == s for j in te) for s in ("sun", "headlights", "dark")]
         print(f"  {g:<6s} {', '.join(str(int(t)) for t in ts):<12s} {len(tr):9d} {n:7d} |            "
