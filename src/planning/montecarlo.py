@@ -4,10 +4,12 @@ sys.path.insert(0, "src/energy")
 sys.path.insert(0, "src/planning")
 
 import argparse
+import faulthandler
 import json
 import math
 import multiprocessing as mp
 import os
+import threading
 import time
 import numpy as np
 import pandas as pd
@@ -128,6 +130,56 @@ def identity_check(terr, H, q, cfg):
 
 
 _W = {}
+PLANS_KEPT = 40            # plans each planner keeps in memory; changes speed only, not results
+PLANS_KEPT_ALONE = 400    # with one process there is memory to spare
+
+
+class Watch:
+    """Shows that a single-process run is alive, and where it is if one trip takes very long."""
+
+    def __init__(self, every=30.0, slow=180.0):
+        self.every, self.slow = every, slow
+        self.trips, self.trip, self.started = 0, "", time.time()
+        self.plans, self.hour = 0, 0.0
+        self.quit = threading.Event()
+
+    def __enter__(self):
+        self.real_build, watch = Planner._build, self
+
+        def build(planner, hour, forward):
+            watch.plans, watch.hour = watch.plans + 1, hour
+            return watch.real_build(planner, hour, forward)
+        Planner._build = build
+        threading.Thread(target=self.report, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.quit.set()
+        faulthandler.cancel_dump_traceback_later()
+        Planner._build = self.real_build
+
+    def report(self):
+        while not self.quit.wait(self.every):
+            print(f"      working: {self.trips} trips done, {self.plans} plans made, now on {self.trip} "
+                  f"for {time.time() - self.started:.0f} s, planning for hour {self.hour:.2f}", flush=True)
+
+    def begin(self, text):
+        self.trip, self.started = text, time.time()
+        # prints the exact line of code if this trip is still running after `slow` seconds
+        faulthandler.dump_traceback_later(self.slow, repeat=True)
+
+    def end(self):
+        self.trips += 1
+
+
+def fly_trip(world, planner, dep, target, kappa, rng):
+    w = _W.get("watch")
+    if w is None:
+        return fly(world, planner, dep, target, kappa, rng=rng)
+    w.begin(f"{planner.name}, kappa {kappa}, target {target}")
+    r = fly(world, planner, dep, target, kappa, rng=rng)
+    w.end()
+    return r
 
 
 def load_inputs():
@@ -165,13 +217,16 @@ def run_block(task):
         season = sun_geometry.SEASON["subsolar_lat_deg"]
         p_hib = LOAD_PARAMS["P_hibernate"]["value"]
         world = World(terr, H, q, sc["rate"])
-        blind = Planner("blind", terr, H, q, 0.0, sc["rate"])
-        aware = {k: Planner("aware", terr, H, q, k, sc["rate"]) for k in sc["kappas"] if k > 0}
+        keep = _W.get("plans_kept", PLANS_KEPT)
+        blind = Planner("blind", terr, H, q, 0.0, sc["rate"], cache_size=keep)
+        aware = {k: Planner("aware", terr, H, q, k, sc["rate"], cache_size=keep)
+                 for k in sc["kappas"] if k > 0}
 
         d0 = blind.departure(hour)
         lit_only = sc["name"] == "lights"
         if lit_only:
-            pl = Planner("blind_lit", terr, H, q, 0.0, sc["rate"], lights_always=True)
+            pl = Planner("blind_lit", terr, H, q, 0.0, sc["rate"], cache_size=keep,
+                         lights_always=True)
             dl = pl.departure(hour)
             acc_l = pl.accepts(dl)
         dark = passable & ~d0["lit"].ravel()
@@ -191,17 +246,17 @@ def run_block(task):
                         seed = [SEED, di, int(t), run]
                         if lit_only:
                             if acc_l[t]:
-                                rl = fly(world, pl, dl, int(t), k, rng=np.random.default_rng(seed))
+                                rl = fly_trip(world, pl, dl, int(t), k, np.random.default_rng(seed))
                                 rows.append(row(sc, speed, season, p_hib, hour, k, "blind_lit", t,
                                                 run, rl, acc[t], rt0[t], rta[t]))
                             continue
-                        rb = fly(world, blind, d0, int(t), k, rng=np.random.default_rng(seed))
+                        rb = fly_trip(world, blind, d0, int(t), k, np.random.default_rng(seed))
                         args = (sc, speed, season, p_hib, hour, k)
                         rows.append(row(*args, "blind", t, run, rb, acc[t], rt0[t], rta[t]))
                         if pa is None:
                             rows.append(row(*args, "aware", t, run, rb, True, rt0[t], rt0[t]))
                         elif acc[t]:
-                            ra = fly(world, pa, da, int(t), k, rng=np.random.default_rng(seed))
+                            ra = fly_trip(world, pa, da, int(t), k, np.random.default_rng(seed))
                             rows.append(row(*args, "aware", t, run, ra, True, rt0[t], rta[t]))
     label = (f"{sc['name']:<9s} {sc['rate']}  {speed * 100:5.1f} cm/s  season {season:5.2f}  "
              f"hibernate {p_hib:4.1f} W  t = {hour:3.0f} h  targets {n_tg:3d}  sorties {len(rows):6d}")
@@ -493,7 +548,13 @@ def main():
                  if block_key(sc, float(hour)) not in done]
         print(f"  {len(tasks)} blocks to run ({len(done)} already saved)\n")
         t0 = time.time()
-        run_all(tasks, cfg, done, workers)
+        if workers == 1:
+            _W["plans_kept"] = PLANS_KEPT_ALONE
+            with Watch() as _W["watch"]:
+                run_all(tasks, cfg, done, workers)
+            _W.pop("watch")
+        else:
+            run_all(tasks, cfg, done, workers)
         print(f"\n  simulation time {(time.time() - t0) / 60:.1f} min\n")
 
     df = pd.read_csv(cfg["runs"], dtype={"rate": str})
