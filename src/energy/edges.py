@@ -233,10 +233,10 @@ def report_per_km(q):
     lit_idle = load_p("P_avionics") + load_p("P_heater_sun")
     dark_idle = load_p("P_avionics") + load_p("P_heater_shadow")
     rows = [
-        ("sunlit, sun behind (q 0.904)", lit_idle, 0.0, 0.0, q["sunlit_low"]),
-        ("sunlit, into the sun (q 0.633)", lit_idle, 0.0, 0.0, q["sunlit_high"]),
-        ("shadow, lights off (q 0.033)", dark_idle, 0.0, 0.0, q["dark"]),
-        ("shadow, lights on (q 0.740)", dark_idle, load_p("P_light"), 0.0, q["headlight"]),
+        (f"sunlit, sun behind (q {q['sunlit_low']:.3f})", lit_idle, 0.0, 0.0, q["sunlit_low"]),
+        (f"sunlit, into the sun (q {q['sunlit_high']:.3f})", lit_idle, 0.0, 0.0, q["sunlit_high"]),
+        (f"shadow, lights off (q {q['dark']:.3f})", dark_idle, 0.0, 0.0, q["dark"]),
+        (f"shadow, lights on (q {q['headlight']:.3f})", dark_idle, load_p("P_light"), 0.0, q["headlight"]),
     ]
     for rate in ("2023", "2024"):
         lam0, T_rec = FAULT[f"lambda0_{rate}"]["value"], FAULT[f"T_rec_{rate}"]["value"]

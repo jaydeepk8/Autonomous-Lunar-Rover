@@ -23,10 +23,10 @@ KAPPA_SWEEP = [0.0, 0.25, 0.5, 1.0, 2.0, 4.0]
 Q_MODEL_PATH = os.path.join("results", "q_model.json")
 
 Q_FALLBACK = {
-    "sunlit_low": 0.904,
-    "sunlit_high": 0.633,
-    "headlight": 0.740,
-    "dark": 0.033,
+    "sunlit_low": 0.912,
+    "sunlit_high": 0.647,
+    "headlight": 0.818,
+    "dark": 0.055,
 }
 
 
@@ -178,7 +178,7 @@ def report_per_terrain(m, q):
         print(f" {P_be:9.1f}", end="")
     print()
 
-    print(f"\n  Terrain 1 is absent: no NoSun capture in the source dataset.\n")
+    print("\n  Terrain 1 is absent: it has no usable photos without sun.\n")
 
 
 if __name__ == "__main__":

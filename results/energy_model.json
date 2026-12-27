@@ -125,6 +125,17 @@
       "source": "the rover can steer round isolated steep 5 m patches inside a 40 m cell, but not through a cell that is mostly steep",
       "file": "src/energy/edges.py"
     },
+    "v_eff": {
+      "value": 0.22222222222222224,
+      "unit": "m/s",
+      "tag": "assumed",
+      "sweep": [
+        0.05,
+        0.02
+      ],
+      "source": "average speed including stops for imaging, planning and contact; VIPER plans at about 1 cm/s speed made good (Ennico-Smith et al. 2023). Default equals driving speed, as in Phase 2",
+      "file": "src/energy/edges.py"
+    },
     "phase_low": {
       "value": 105.0,
       "unit": "deg",
@@ -239,130 +250,154 @@
     "budget_fraction_of_battery": 0.3,
     "fault_rate": "Lamarre 2023 unless changed",
     "baseline": {
-      "reserve_ratio": 1.2360259032194079,
-      "lost_share": 0.11793398014878617,
-      "lost_km2": 4.6728000000000005,
+      "reserve_ratio": 1.1844949077305371,
+      "lost_share": 0.09558110385373486,
+      "lost_km2": 3.8208,
       "reachable_km2": 36.644000000000005
     },
     "sweep": [
       {
         "changed": "fault rate",
         "to": "Lamarre 2024",
-        "reserve_ratio": 1.2222080378231643,
-        "lost_share": 0.1100067855653778,
-        "lost_km2": 5.3264000000000005,
+        "reserve_ratio": 1.187998140917637,
+        "lost_share": 0.09564116568368936,
+        "lost_km2": 4.604,
         "reachable_km2": 49.328
       },
       {
         "changed": "P_heater_shadow",
         "to": 20.0,
-        "reserve_ratio": 1.2468975892478684,
-        "lost_share": 0.12776055114558543,
-        "lost_km2": 5.6648,
+        "reserve_ratio": 1.1986904317763258,
+        "lost_share": 0.10554921650852025,
+        "lost_km2": 4.654400000000001,
         "reachable_km2": 43.7128
       },
       {
         "changed": "P_heater_shadow",
         "to": 100.0,
-        "reserve_ratio": 1.227900491389491,
-        "lost_share": 0.11524147290419787,
-        "lost_km2": 3.4792,
+        "reserve_ratio": 1.1730189716382287,
+        "lost_share": 0.09069085793132681,
+        "lost_km2": 2.724,
         "reachable_km2": 29.834400000000002
       },
       {
         "changed": "P_heater_shadow",
         "to": 200.0,
-        "reserve_ratio": 1.2209390873913528,
-        "lost_share": 0.12452686669529428,
-        "lost_km2": 2.9688,
+        "reserve_ratio": 1.163101081261623,
+        "lost_share": 0.09704816601558282,
+        "lost_km2": 2.3032000000000004,
         "reachable_km2": 22.0192
       },
       {
         "changed": "P_avionics",
         "to": 30.0,
-        "reserve_ratio": 1.2427581957389222,
-        "lost_share": 0.12549013212451535,
-        "lost_km2": 5.5288,
+        "reserve_ratio": 1.1930034207595028,
+        "lost_share": 0.10330337954106365,
+        "lost_km2": 4.5448,
         "reachable_km2": 41.241600000000005
       },
       {
         "changed": "P_avionics",
         "to": 100.0,
-        "reserve_ratio": 1.2266119832389126,
-        "lost_share": 0.11529060806266875,
-        "lost_km2": 3.4720000000000004,
+        "reserve_ratio": 1.172172479810675,
+        "lost_share": 0.09117760591817828,
+        "lost_km2": 2.7192000000000003,
         "reachable_km2": 29.739200000000004
       },
       {
         "changed": "P_light",
         "to": 10.0,
-        "reserve_ratio": 1.1869544567580719,
-        "lost_share": 0.09669726405759521,
-        "lost_km2": 3.8624,
+        "reserve_ratio": 1.135360759281648,
+        "lost_share": 0.07325184308786659,
+        "lost_km2": 2.9216,
         "reachable_km2": 36.644000000000005
       },
       {
         "changed": "P_light",
         "to": 120.0,
-        "reserve_ratio": 1.3664008915269221,
-        "lost_share": 0.16715886291504814,
-        "lost_km2": 6.5304,
+        "reserve_ratio": 1.314920281914354,
+        "lost_share": 0.14837425140508925,
+        "lost_km2": 5.8216,
         "reachable_km2": 36.644000000000005
       },
       {
         "changed": "mu_roll",
         "to": 0.1,
-        "reserve_ratio": 1.2553608989582472,
-        "lost_share": 0.12483201709696701,
-        "lost_km2": 5.26,
+        "reserve_ratio": 1.199596541555949,
+        "lost_share": 0.10168724587785075,
+        "lost_km2": 4.3056,
         "reachable_km2": 38.2392
       },
       {
         "changed": "mu_roll",
         "to": 0.5,
-        "reserve_ratio": 1.2195844320392286,
-        "lost_share": 0.11079550946599509,
-        "lost_km2": 4.0872,
+        "reserve_ratio": 1.1716389856683258,
+        "lost_share": 0.08864770773096718,
+        "lost_km2": 3.3112000000000004,
         "reachable_km2": 35.0496
       },
       {
         "changed": "max_slope",
         "to": 20.0,
-        "reserve_ratio": 1.2385631362604759,
-        "lost_share": 0.11448911443081505,
-        "lost_km2": 3.7536000000000005,
+        "reserve_ratio": 1.1864774317243982,
+        "lost_share": 0.09371794357229886,
+        "lost_km2": 3.0728,
         "reachable_km2": 32.6512
       },
       {
         "changed": "max_slope",
         "to": 30.0,
-        "reserve_ratio": 1.2348095722075834,
-        "lost_share": 0.12704007820058913,
-        "lost_km2": 5.348800000000001,
+        "reserve_ratio": 1.1835775779051376,
+        "lost_share": 0.10312796661439891,
+        "lost_km2": 4.3368,
         "reachable_km2": 40.2936
       },
       {
         "changed": "max_steep_share",
         "to": 0.25,
-        "reserve_ratio": 1.2369005744319046,
-        "lost_share": 0.11877065264648344,
-        "lost_km2": 4.4656,
+        "reserve_ratio": 1.1850100013133151,
+        "lost_share": 0.09621844955581815,
+        "lost_km2": 3.6456,
         "reachable_km2": 36.2184
       },
       {
         "changed": "max_steep_share",
         "to": 0.75,
-        "reserve_ratio": 1.236200380987643,
-        "lost_share": 0.11711954474295722,
-        "lost_km2": 4.788,
+        "reserve_ratio": 1.1849310772986745,
+        "lost_share": 0.09482463387454221,
+        "lost_km2": 3.9120000000000004,
         "reachable_km2": 37.265600000000006
       },
       {
         "changed": "q from terrain",
+        "to": "Terrain02_1BigRock",
+        "reserve_ratio": 1.2811853772333177,
+        "lost_share": 0.13598175241951516,
+        "lost_km2": 5.3544,
+        "reachable_km2": 36.644000000000005
+      },
+      {
+        "changed": "q from terrain",
         "to": "Terrain03_MeanDistr",
-        "reserve_ratio": 1.391267062529312,
-        "lost_share": 0.1765951035501635,
-        "lost_km2": 6.8424000000000005,
+        "reserve_ratio": 1.1626244456643406,
+        "lost_share": 0.08598400284053143,
+        "lost_km2": 3.4304,
+        "reachable_km2": 36.644000000000005
+      },
+      {
+        "changed": "q from terrain",
+        "to": "Terrain04_MeanDistr",
+        "reserve_ratio": 1.1442146727170788,
+        "lost_share": 0.07723151122855901,
+        "lost_km2": 3.1032,
+        "reachable_km2": 36.644000000000005
+      },
+      {
+        "changed": "q from terrain",
+        "to": "Terrain05_MeanDistr",
+        "reserve_ratio": 1.1385508062471432,
+        "lost_share": 0.07481694839298407,
+        "lost_km2": 2.9976000000000003,
         "reachable_km2": 36.644000000000005
       },
       {
@@ -371,6 +406,38 @@
         "reserve_ratio": 1.2653833701524477,
         "lost_share": 0.129292660724166,
         "lost_km2": 5.1032,
+        "reachable_km2": 36.644000000000005
+      },
+      {
+        "changed": "q from terrain",
+        "to": "Terrain07_LargeSmallRocksSide",
+        "reserve_ratio": 1.1784956430688482,
+        "lost_share": 0.09320165869920385,
+        "lost_km2": 3.7112,
+        "reachable_km2": 36.644000000000005
+      },
+      {
+        "changed": "q from terrain",
+        "to": "Terrain08_1BigRock",
+        "reserve_ratio": 1.1628590877485387,
+        "lost_share": 0.08622164452155145,
+        "lost_km2": 3.4408000000000003,
+        "reachable_km2": 36.644000000000005
+      },
+      {
+        "changed": "q from terrain",
+        "to": "Terrain09_MediumOnly",
+        "reserve_ratio": 1.2213978889426473,
+        "lost_share": 0.11243491664343315,
+        "lost_km2": 4.4432,
+        "reachable_km2": 36.644000000000005
+      },
+      {
+        "changed": "q from terrain",
+        "to": "Terrain10_MediumOnly",
+        "reserve_ratio": 1.162274055252567,
+        "lost_share": 0.08582507032912963,
+        "lost_km2": 3.4272,
         "reachable_km2": 36.644000000000005
       },
       {
@@ -388,15 +455,23 @@
         "lost_share": 0.08236276286688635,
         "lost_km2": 3.2960000000000003,
         "reachable_km2": 36.644000000000005
+      },
+      {
+        "changed": "exposure in shadow",
+        "to": "0.5 s",
+        "reserve_ratio": 1.3217489263748554,
+        "lost_share": 0.15127227274324795,
+        "lost_km2": 5.9248,
+        "reachable_km2": 36.644000000000005
       }
     ],
     "reserve_ratio_range": [
-      1.1486375496894783,
-      1.391267062529312
+      1.135360759281648,
+      1.3217489263748554
     ],
     "lost_share_range": [
-      0.07917957012235483,
-      0.1765951035501635
+      0.07325184308786659,
+      0.15127227274324795
     ]
   },
   "limitations": [
@@ -408,8 +483,9 @@
     "A return trip uses the sunlight at the moment it starts; the sun moves about 0.5 deg per hour while the rover drives.",
     "Each move uses the conditions of the cell it starts from. A cell counts as sunlit if any part of the sun's disc is visible.",
     "Perception between 105 and 170 deg phase angle is a straight line between the two measured values; Phase 1 has no data there.",
+    "Perception in shadow comes from long exposures (mostly 8 s), which need a stationary rover; half-second photos are run as one of the changes.",
     "One pooled q is used for all terrain. The per-terrain spread is reported as a range on the result, not built into the map.",
-    "Slopes from a 5 m DEM are noisy, which makes them read steeper. NASA's slope error map is not used. The rule that a cell is blocked when over half of it is steeper than 25 deg is assumed.",
+    "Slopes from a 5 m DEM are noisy, which makes them read steeper. NASA's per-pixel slope error (median 1.7 deg at this site) is removed in quadrature; it changed the blocked share by under 0.1 points, so the steep ground is real. The rule that a cell is blocked when over half of it is steeper than 25 deg is assumed.",
     "Panel tilt is modelled for the best case only. Battery capacity loss in the cold and the +-3.4% yearly change in sunlight strength are not modelled.",
     "The planner grid is 40 m with 8 neighbours, so routes and reach areas carry grid shape effects.",
     "Rolling resistance and drive efficiency are assumed and swept."

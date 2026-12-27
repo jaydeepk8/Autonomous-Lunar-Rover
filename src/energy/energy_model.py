@@ -40,6 +40,8 @@ LIMITATIONS = [
     "sunlit if any part of the sun's disc is visible.",
     "Perception between 105 and 170 deg phase angle is a straight line between "
     "the two measured values; Phase 1 has no data there.",
+    "Perception in shadow comes from long exposures (mostly 8 s), which need a stationary "
+    "rover; half-second photos are run as one of the changes.",
     "One pooled q is used for all terrain. The per-terrain spread is reported "
     "as a range on the result, not built into the map.",
     "Slopes from a 5 m DEM are noisy, which makes them read steeper. NASA's "
@@ -132,6 +134,11 @@ def run_sweeps(terr, H, q, model):
     if model is not None:
         for t, qt in terrain_q(model).items():
             add("q from terrain", t, headline(terr, H, qt))
+        short = model.get("no_sun_by_exposure_ms", {}).get("512")
+        if short:
+            # half-second photos in shadow instead of the longest ones
+            add("exposure in shadow", "0.5 s", headline(
+                terr, H, dict(q, headlight=short["headlight"], dark=short["dark"])))
     return rows
 
 
