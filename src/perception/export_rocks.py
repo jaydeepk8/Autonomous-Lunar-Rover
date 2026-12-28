@@ -1,4 +1,4 @@
-# turns the trained rock detectors into files that other chips can run, and checks what that costs
+# turns the trained rock detectors into files that is compatible with other chips
 
 import argparse
 import os
