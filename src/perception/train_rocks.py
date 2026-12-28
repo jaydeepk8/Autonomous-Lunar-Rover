@@ -10,7 +10,7 @@ import torch
 from torch.utils.data import DataLoader, WeightedRandomSampler
 
 from prepare_rocks import STORE, GROUPS, overlap
-from rock_net import RockNet, loss_fn, find_rocks
+from rock_net import NETS, make_net, loss_fn, teacher_loss, find_rocks
 from rock_data import SCALE, RockCrops, add_boxes, full_image, load_rows
 
 MODELS = os.path.join(STORE, "models")
@@ -38,15 +38,34 @@ def make_loader(rows, batch, workers, steps=None, crop=None):
                       pin_memory=torch.cuda.is_available(), persistent_workers=workers > 0, drop_last=True)
 
 
-def one_step(net, opt, scaler, batch, dev):
+def model_path(group, kind):
+    return os.path.join(MODELS, f"rocks_{group}.pt" if kind == "heavy" else f"rocks_{group}_{kind}.pt")
+
+
+def load_model(group, kind, dev):
+    path = model_path(group, kind)
+    if not os.path.exists(path):
+        sys.exit(f"{path} not found, train it first")
+    net = make_net(kind, pretrained=False)
+    net.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
+    return net.to(dev).eval()
+
+
+def one_step(net, opt, scaler, batch, dev, teacher=None):
     x, t = batch
     x = x.to(dev, non_blocking=True)
     t = {k: v.to(dev, non_blocking=True) for k, v in t.items()}
     with torch.autocast(dev, dtype=torch.float16, enabled=dev == "cuda"):
         centre, box = net(x)
+        if teacher is not None:
+            with torch.no_grad():
+                t_centre, t_box = teacher(x)
     find, size = loss_fn(centre, box, t)
+    total = find + size
+    if teacher is not None:
+        total = total + sum(teacher_loss(centre, box, t_centre, t_box))
     opt.zero_grad(set_to_none=True)
-    scaler.scale(find + size).backward()
+    scaler.scale(total).backward()
     scaler.unscale_(opt)
     torch.nn.utils.clip_grad_norm_(net.parameters(), 10.0)
     scaler.step(opt)
@@ -54,14 +73,15 @@ def one_step(net, opt, scaler, batch, dev):
     return float(find.detach()), float(size.detach())
 
 
-def make_training(pretrained, dev, lr, total):
-    net = RockNet(pretrained=pretrained).to(dev)
-    old = [*net.stem.parameters(), *net.stages.parameters()]
-    ids = {id(q) for q in old}
+def make_training(kind, pretrained, dev, lr, total):
+    net = make_net(kind, pretrained).to(dev)
+    ids = {id(q) for q in net.eyes()}
     new = [q for q in net.parameters() if id(q) not in ids]
-    # the ready-made part learns ten times slower than ours
-    opt = torch.optim.AdamW([dict(params=old, lr=lr / 10), dict(params=new, lr=lr)], weight_decay=1e-4)
-    plan = torch.optim.lr_scheduler.OneCycleLR(opt, [lr / 10, lr], total_steps=total + 1, pct_start=0.1)
+    parts, rates = [dict(params=new, lr=lr)], [lr]
+    if ids:                                      # the ready-made part learns ten times slower than ours
+        parts, rates = [dict(params=net.eyes(), lr=lr / 10), *parts], [lr / 10, lr]
+    opt = torch.optim.AdamW(parts, weight_decay=1e-4)
+    plan = torch.optim.lr_scheduler.OneCycleLR(opt, rates, total_steps=total + 1, pct_start=0.1)
     return net, opt, plan, torch.amp.GradScaler(dev, enabled=dev == "cuda")
 
 
@@ -156,9 +176,11 @@ def picture(res, path, limit=0.3):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--group", default="pilot", choices=["pilot", *GROUPS])
+    ap.add_argument("--net", default="heavy", choices=NETS, help="mobile and slim are the light ones")
+    ap.add_argument("--alone", action="store_true", help="train a light one without the heavy one as teacher")
     ap.add_argument("--time", action="store_true", help="short run that only measures speed")
     ap.add_argument("--score", action="store_true", help="score a finished model again, no training")
-    ap.add_argument("--epochs", type=int, default=30)
+    ap.add_argument("--epochs", type=int, help="30 for heavy, 60 for the light ones")
     ap.add_argument("--batch", type=int, default=8)
     ap.add_argument("--crop", type=int)
     ap.add_argument("--lr", type=float, default=1e-3)
@@ -166,6 +188,7 @@ def main():
     ap.add_argument("--scratch", action="store_true", help="do not load the ready-made backbone")
     ap.add_argument("--cpu", action="store_true")
     a = ap.parse_args()
+    a.epochs = a.epochs or (30 if a.net == "heavy" else 60)
 
     dev = "cuda" if torch.cuda.is_available() and not a.cpu else "cpu"
     if dev == "cpu" and not a.cpu:
@@ -173,22 +196,26 @@ def main():
     torch.manual_seed(1)
     torch.backends.cudnn.benchmark = True
     os.makedirs(MODELS, exist_ok=True)
-    final = os.path.join(MODELS, f"rocks_{a.group}.pt")
-    saved = os.path.join(MODELS, f"rocks_{a.group}_unfinished.pt")
+    final = model_path(a.group, a.net)
+    saved = final.replace(".pt", "_unfinished.pt")
+    teacher = None
+    if a.net != "heavy" and not a.alone and not a.score:
+        teacher = load_model(a.group, "heavy", dev).requires_grad_(False)
 
     rows = add_boxes(load_rows())
     train, test, empty = split(rows, a.group)
-    print(f"\n{a.group}: {len(train)} photos to learn from (terrains "
+    print(f"\n{a.group}, {a.net}{' with the heavy one as teacher' if teacher is not None else ''}: "
+          f"{len(train)} photos to learn from (terrains "
           f"{', '.join(sorted({str(int(r['terrain'])) for r in train}, key=int))}), tested on terrains "
           f"{', '.join(sorted({str(int(r['terrain'])) for r in test}, key=int))}")
 
     if a.time:
         steps = 60
-        net, opt, plan, scaler = make_training(not a.scratch, dev, a.lr, steps)
+        net, opt, plan, scaler = make_training(a.net, not a.scratch, dev, a.lr, steps)
         net.train()
         t0 = None
         for i, batch in enumerate(make_loader(train, a.batch, a.workers, steps, a.crop)):
-            one_step(net, opt, scaler, batch, dev)
+            one_step(net, opt, scaler, batch, dev, teacher)
             if i == 19:
                 t0 = time.perf_counter()
         step = (time.perf_counter() - t0) / (steps - 20)
@@ -203,7 +230,7 @@ def main():
 
     if not a.score:
         loader = make_loader(train, a.batch, a.workers, crop=a.crop)
-        net, opt, plan, scaler = make_training(not a.scratch, dev, a.lr, len(loader) * a.epochs)
+        net, opt, plan, scaler = make_training(a.net, not a.scratch, dev, a.lr, len(loader) * a.epochs)
         begin = 0
         if os.path.exists(saved):
             c = torch.load(saved, map_location=dev, weights_only=True)
@@ -218,7 +245,7 @@ def main():
             net.train()
             t0, log = time.time(), []
             for batch in loader:
-                log.append(one_step(net, opt, scaler, batch, dev))
+                log.append(one_step(net, opt, scaler, batch, dev, teacher))
                 plan.step()
             find, size = np.mean(log, axis=0)
             print(f"  epoch {e + 1:2d} of {a.epochs}   finding error {find:6.3f}   box error {size:6.3f}   "
@@ -232,14 +259,13 @@ def main():
             os.remove(saved)
         print(f"  saved {final}")
     else:
-        net = RockNet(pretrained=False).to(dev)
-        net.load_state_dict(torch.load(final, map_location=dev, weights_only=True))
+        net = load_model(a.group, a.net, dev)
 
     res, ms = score(net, test, dev)
     res0, _ = score(net, empty, dev)
     table(res, res0)
     print(f"  time for one full photo: {np.median(ms):.0f} ms, slowest {max(ms[1:]):.0f} ms")
-    picture(res, f"figures/rock_detector_{a.group}.png")
+    picture(res, f"figures/rock_detector_{a.group}{'' if a.net == 'heavy' else '_' + a.net}.png")
 
 
 if __name__ == "__main__":

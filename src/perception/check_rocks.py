@@ -9,9 +9,9 @@ import cv2
 import torch
 
 from prepare_rocks import OUT, W, H, GROUPS
-from rock_net import RockNet
+from rock_net import NETS
 from rock_data import add_boxes, load_rows, read_image
-from train_rocks import MODELS, score, split
+from train_rocks import load_model, score, split
 
 STATES = ("sun", "headlights", "dark")
 SUN_NAME = {"30": "30 deg", "350": "350 deg", "270": "270 deg", "180": "180 deg"}
@@ -110,6 +110,7 @@ def crops(items, path, title, cols=6, size=230):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--group", default="pilot", choices=["pilot", *GROUPS])
+    ap.add_argument("--net", default="heavy", choices=NETS)
     ap.add_argument("--limit", type=float, default=0.4)
     ap.add_argument("--cpu", action="store_true")
     a = ap.parse_args()
@@ -117,8 +118,8 @@ def main():
 
     rows = add_boxes(load_rows())
     sizes, areas = load_sizes(), rock_areas(rows)
-    net = RockNet(pretrained=False).to(dev)
-    net.load_state_dict(torch.load(os.path.join(MODELS, f"rocks_{a.group}.pt"), map_location=dev, weights_only=True))
+    net = load_model(a.group, a.net, dev)
+    end = "" if a.net == "heavy" else f"_{a.net}"
     _, best, empty = split(rows, a.group)
     check = {r["group"] for r in best}
     every = [r for r in rows if r["test"] and r["group"] in check]
@@ -184,10 +185,10 @@ def main():
         if k not in seen:
             seen.add(k)
             pick.append(q)
-    crops(pick, "figures/rocks_missed.png", lambda q: (
+    crops(pick, f"figures/rocks_missed{end}.png", lambda q: (
         f"T{int(q['terrain'])}{q['pos']} {q['height'] * 100:.0f} cm, {q['dist']:.1f} m",
         f"{q['state']} {q['sun'] if q['state'] == 'sun' else ''} {q['how']}"))
-    crops(sorted(false + false6, key=lambda f: -f["score"]), "figures/rocks_false.png", lambda f: (
+    crops(sorted(false + false6, key=lambda f: -f["score"]), f"figures/rocks_false{end}.png", lambda f: (
         f"T{int(f['terrain'])} {f['state']} {f['score']:.2f}", f["where"]))
     print()
 

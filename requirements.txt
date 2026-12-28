@@ -6,3 +6,8 @@ numba
 rasterio
 opencv-python
 pillow
+torch
+torchvision
+onnx
+onnxruntime
+onnxscript
