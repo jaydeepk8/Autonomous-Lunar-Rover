@@ -180,7 +180,7 @@ def main():
 
     bad = sorted((q for q in rocks if q["how"] != "found" and q["state"] != "dark"), key=lambda q: -q["height"])
     pick, seen = [], set()
-    for q in bad:                               # the tallest ones, each rock shown once per light
+    for q in bad: 
         k = (q["terrain"], q["pos"], q["rock"], q["state"])
         if k not in seen:
             seen.add(k)
