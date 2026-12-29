@@ -7,13 +7,14 @@ import os
 import sys
 import time
 import warnings
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import cv2
 import rasterio
 from scipy import ndimage
 
-from extract_binned import (BASELINE_MM, CX, CY, FOLDERS, FX, GT_ROOT, KNEW, POLAR, SIZE, build_maps, photos, read,
+from extract_binned import (BASELINE_MM, CX, CY, FOLDERS, FX, GT_ROOT, POLAR, build_maps, phase_angle, photos, read,
                             read_calibration, to8)
 from prepare_rocks import GROUPS, H, W
 from prepare_rocks import read_calibration as left_calibration, to_rectified
@@ -35,9 +36,19 @@ MARGIN_SHARE = 90            # the safety margin covers this share of the height
 MIN_CELLS, MIN_POINTS = 3, 25
 SEEN = 0.3                   # share of a box that needs a measured height
 TRIES = (0.06, 0.08, 0.10, 0.12, 0.15)
+LOW = 0.06                   # m, anything standing this high without a box is "caution"
+RINGS = np.arange(2.0, 9.01, 1.0)         # m along the ground
+LIGHTS = {"sunlit": "Sun behind or side", "low_sun": "facing the Sun", "headlights": "headlights", "dark": "dark"}
 
 U, V = np.meshgrid(np.arange(int(W * SCALE)) / SCALE + 0.5, np.arange(int(H * SCALE)) / SCALE + 0.5)
 RAYS = np.stack([(U - CX) / FX, (V - CY) / FX, np.ones_like(U)]).astype(np.float32)
+
+
+def light_of(r):
+    """The same four kinds of light as in Phase 1. Facing the Sun depends on where the camera stands."""
+    if r["state"] != "sun":
+        return r["state"]
+    return "low_sun" if phase_angle("Pos" + r["pos"], "Sun_" + r["sun"]) >= 170 else "sunlit"
 
 
 def matcher():
@@ -63,8 +74,10 @@ def stereo_points(left, right, maps):
     small = lambda im, x, y: cv2.resize(cv2.remap(im, x, y, cv2.INTER_LINEAR), None, fx=SCALE, fy=SCALE,
                                         interpolation=cv2.INTER_AREA)
     left_small = small(l8, *maps[:2])
-    d = matcher().compute(left_small, small(r8, *maps[2:])).astype(np.float32) / 16 / SCALE
-    d[~trusted(left_small)] = -1
+    # extra columns on the left, because the matcher never fills the first ones
+    wide = lambda im: cv2.copyMakeBorder(im, 0, 0, DISPARITIES, 0, cv2.BORDER_CONSTANT)
+    d = matcher().compute(wide(left_small), wide(small(r8, *maps[2:])))[:, DISPARITIES:].astype(np.float32) / 16 / SCALE
+    d[~trusted(left_small) | (np.arange(d.shape[1]) < d * SCALE)] = -1
     z = np.where(d > 1, FX * BASELINE_MM / 1000 / np.maximum(d, 1), np.nan)
     z[z > FAR] = np.nan
     return RAYS * z
@@ -201,7 +214,8 @@ def prepare(folder, rows, areas):
         cell = cells_of(small)
         area = np.bincount(np.append(cell[(cell >= 0) & (inside > 0)], 0), minlength=NX * NY) > 0
         places[pos] = dict(frame=frame, top=top, ground=ground, area=area.reshape(NY, NX), slope=steep(ground),
-                           inside=inside > 0, laser=pixel_heights(small, ground)[0].astype(np.float32))
+                           inside=inside > 0, laser=pixel_heights(small, ground)[0].astype(np.float32),
+                           away=np.hypot(small[0], small[1]).astype(np.float32))
     return dict(maps=maps, left=left, pairs=pairs, places=places)
 
 
@@ -246,7 +260,7 @@ def sort_out(v, boxes, place, limit):
     flag = np.append(lab.ravel(), 0)[v["cell"]] * (v["high"] >= limit * 0.6)
     boxed, tall_box = np.zeros(len(rocks), bool), np.zeros(len(rocks), bool)
     cover = [np.zeros(tuple(s.stop - s.start for s in box_pixels(b)), bool) for b in rocks]
-    count = dict(caution=0, box_blocked=0, ground=0, ground_blocked=0, unknown=0)
+    count = dict(caution=0, box_blocked=0, ground=0, ground_blocked=0, unknown=0, ground_away=[])
     for b in boxes:
         h = box_height(v["high"], b)
         on, mine = touches(b, rocks)
@@ -255,6 +269,8 @@ def sort_out(v, boxes, place, limit):
         if not (mine >= 0.5).any() and not (on >= 0.5).any():
             count["ground"] += 1
             count["ground_blocked"] += h >= limit
+            part = place["away"][box_pixels(b)]
+            count["ground_away"].append(float(np.nanmedian(part)) if np.isfinite(part).any() else np.nan)
         for i in np.flatnonzero(mine >= 0.5):
             (ry, rx), (by, bx) = box_pixels(rocks[i]), box_pixels(b)
             cover[i][max(by.start - ry.start, 0):max(by.stop - ry.start, 0),
@@ -271,15 +287,16 @@ def sort_out(v, boxes, place, limit):
         seen_tall[i] = (part > 0).sum() >= max(MIN_POINTS, 0.1 * ok.sum())
 
     # tall things on the test ground: does the laser see something standing in the same part of the photo?
-    false = 0
+    false = []
     for k in np.unique(flag[place["inside"] & (flag > 0)]):
         here = flag == k
         real = place["laser"][here & place["inside"]]
         real = real[np.isfinite(real)]
         if real.size >= 0.5 * here.sum():
-            false += np.percentile(real, 90) < limit / 2
-    return dict(boxed=boxed, blocked=(boxed & tall_box) | seen_tall, by_height=seen_tall, false_tall=int(false),
-                **count)
+            if np.percentile(real, 90) < limit / 2:
+                false.append(float(np.nanmedian(place["away"][here])))
+    return dict(boxed=boxed, blocked=(boxed & tall_box) | seen_tall, by_height=seen_tall, false=false,
+                false_tall=len(false), **count)
 
 
 def margin_for(views, sizes, group):
@@ -345,8 +362,7 @@ def main():
 
     rows = add_boxes(load_rows())
     areas = rock_areas(rows)
-    info = load_sizes()
-    sizes = {k: float(v["height_m"]) for k, v in info.items()}
+    sizes = {k: float(v["height_m"]) for k, v in load_sizes().items()}
     test = [r for r in rows if r["test"] and r["best_exposure"]]
 
     views, worlds = [], {}
@@ -369,10 +385,8 @@ def main():
     print(f"  {'':<22s}{'rocks measured':>22s}{'typical error':>15s}{'9 of 10 within':>16s}{'reads low by':>14s}"
           f"{'ground measured':>18s}")
     quality = {}
-    kinds = [("sun behind or side", lambda r: r["state"] == "sun" and r["sun"] != "180"),
-             ("facing the Sun", lambda r: r["sun"] == "180"),
-             ("headlights", lambda r: r["state"] == "headlights"), ("dark", lambda r: r["state"] == "dark")]
-    for name, pick in kinds:
+    for kind, name in LIGHTS.items():
+        pick = lambda r: light_of(r) == kind
         pairs = [(sizes[v["row"]["terrain"], v["row"]["pos"], i], h) for v in views if pick(v["row"])
                  for i, h in enumerate(v["rock_high"])]
         x = np.array([p for p in pairs if np.isfinite(p[0])], float).reshape(-1, 2)
@@ -395,6 +409,8 @@ def main():
     print("   " + "   ".join(f"{g}: {h * 100:.1f} cm" for g, h in block.items()))
 
     lines, photo_lines, shown = [], [], {}
+    rings = defaultdict(lambda: {k: np.zeros(len(RINGS) - 1) for k in ("ground_m2", "seen_m2", "false_boxes",
+                                                                       "false_blocked", "false_low")})
     tries = {T: dict(rocks=0, tall=0, false=0, photos=0) for T in TRIES}
     for g in GROUPS:
         _, mine, empty = split(rows, g)
@@ -404,15 +420,28 @@ def main():
             place = v["world"]["places"][r["pos"]]
             boxes = to_rectified(raw, *v["world"]["left"]) if len(raw) else np.zeros((0, 4))
             s = sort_out(v, boxes, place, block[g])
+            low = sort_out(v, boxes, place, LOW)
+            ring, count = rings[light_of(r)], lambda x: np.histogram(np.asarray(x, float), RINGS)[0]
+            jj, ii = np.meshgrid((np.arange(NX) - NX // 2 + 0.5) * CELL, (np.arange(NY) + 0.5) * CELL)
+            ring["ground_m2"] += count(np.hypot(ii, jj)[place["area"]]) * CELL ** 2
+            ring["seen_m2"] += count(np.hypot(ii, jj)[place["area"] & np.isfinite(v["top"])]) * CELL ** 2
+            ring["false_boxes"] += count(s["ground_away"])
+            ring["false_blocked"] += count(s["false"])
+            ring["false_low"] += count(low["false"])
             photo_lines.append(dict(group=g, terrain=r["terrain"], state=r["state"], sun=r["sun"], boxes=len(boxes),
                                     **{k: int(s[k]) for k in ("caution", "box_blocked", "unknown", "ground",
                                                              "ground_blocked", "false_tall")}))
-            for i in range(len(r["all"])):
+            for i, b in enumerate(v["rocks"]):
+                noticed = s["boxed"][i] or s["blocked"][i] or low["by_height"][i]
+                level = ("missed" if not noticed else "blocked" if s["blocked"][i] else
+                         "caution" if np.isfinite(v["rock_high"][i]) else "not measured")
                 lines.append(dict(group=g, terrain=r["terrain"], pos=r["pos"], rock=i, state=r["state"], sun=r["sun"],
-                                  light=r["light"], distance_m=float(info[r["terrain"], r["pos"], i]["distance_m"]),
+                                  light=light_of(r), lamps=r["light"],
+                                  ground_m=round(float(np.nanmedian(place["away"][box_pixels(b)])), 3),
                                   laser_m=sizes[r["terrain"], r["pos"], i],
                                   stereo_m=round(float(v["rock_high"][i]), 4), box=int(s["boxed"][i]),
-                                  blocked=int(s["blocked"][i]), tall_on_map=int(s["by_height"][i])))
+                                  blocked=int(s["blocked"][i]), stands=int(low["by_height"][i]),
+                                  level=level))
             if r["state"] == "sun" and r["terrain"] != "06":
                 for T in TRIES:
                     u = sort_out(v, boxes, place, T)
@@ -441,6 +470,20 @@ def main():
         n = [sum(q["box"] for q in x), sum(q["box"] or q["blocked"] for q in x)]
         out["all"][s] = dict(cases=len(x), detector=n[0], both=n[1])
         print(f"  {s:<14s}{share(n[0], len(x)):>22s}{share(n[1], len(x)):>24s}")
+
+    print(f"\nFINAL RULE: boxes, things over the blocked height, and anything standing {LOW * 100:.0f} cm or more")
+    print(f"  {'':<22s}{'all rocks noticed':>22s}{'15 cm or more':>22s}{'of these: blocked':>19s}{'caution':>9s}"
+          f"{'not measured':>14s}")
+    out["final"] = {}
+    for kind, name in LIGHTS.items():
+        x = [q for q in lines if q["light"] == kind]
+        tall = [q for q in x if q["laser_m"] >= ROCK_LIMIT]
+        n = {k: sum(q["level"] == k for q in tall) for k in ("blocked", "caution", "not measured", "missed")}
+        got = sum(q["level"] != "missed" for q in x)
+        out["final"][kind] = dict(cases=len(x), noticed=got, tall_cases=len(tall), **n)
+        print(f"  {name:<22s}{share(got, len(x)):>22s}{share(len(tall) - n['missed'], len(tall)):>22s}"
+              f"{n['blocked']:19d}{n['caution']:9d}{n['not measured']:14d}")
+    out["rings"] = dict(edges_m=RINGS.tolist(), **{k: {n: a.tolist() for n, a in v.items()} for k, v in rings.items()})
 
     print("\nFOR EACH PHOTO")
     print(f"  {'':<22s}{'boxes':>7s}{'caution':>9s}{'blocked':>9s}{'no height':>11s}{'boxes on ground':>17s}"
