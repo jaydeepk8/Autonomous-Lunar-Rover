@@ -29,7 +29,8 @@ CELL = 0.05                  # m, size of one map square
 NX, NY = 180, 190            # 9 m wide, 9.5 m ahead
 WINDOW = 1.2                 # m, wider than any rock here, used to find the ground under and around things
 ROCK_LIMIT = 0.15            # m, tallest thing the rover must handle (src/hazards/ground.py)
-SLOPE_LIMIT, SLOPE_BASE = 25.0, 0.5       # deg, read over one wheel diameter
+SLOPES, SLOPE_BASE = (10.0, 15.0, 20.0), 0.5        # deg; VIPER was required to climb 15; read over one wheel diameter
+TEXTURE, BRIGHT = 3.0, (5.0, 252.0)       # stereo is trusted only where the ground has detail and is not black or white
 MARGIN_SHARE = 90            # the safety margin covers this share of the height errors, in percent
 MIN_CELLS, MIN_POINTS = 3, 25
 SEEN = 0.3                   # share of a box that needs a measured height
@@ -40,8 +41,18 @@ RAYS = np.stack([(U - CX) / FX, (V - CY) / FX, np.ones_like(U)]).astype(np.float
 
 
 def matcher():
-    return cv2.StereoSGBM_create(minDisparity=0, numDisparities=DISPARITIES, blockSize=5, P1=200, P2=800,
-                                 uniquenessRatio=10, speckleWindowSize=100, speckleRange=2, disp12MaxDiff=1)
+    # faster and calmer than the Phase 1 settings, which stay as they are for the coverage numbers
+    return cv2.StereoSGBM_create(minDisparity=0, numDisparities=DISPARITIES, blockSize=7, P1=392, P2=1568,
+                                 uniquenessRatio=10, speckleWindowSize=300, speckleRange=2, disp12MaxDiff=1,
+                                 mode=cv2.STEREO_SGBM_MODE_SGBM_3WAY)
+
+
+def trusted(im):
+    """Where one camera sees enough detail for two cameras to agree on."""
+    f = im.astype(np.float32)
+    mean = cv2.blur(f, (11, 11))
+    detail = np.sqrt(np.maximum(cv2.blur(f * f, (11, 11)) - mean * mean, 0))
+    return (detail >= TEXTURE) & (mean >= BRIGHT[0]) & (mean <= BRIGHT[1])
 
 
 def stereo_points(left, right, maps):
@@ -51,7 +62,9 @@ def stereo_points(left, right, maps):
         return np.full(RAYS.shape, np.nan, np.float32)
     small = lambda im, x, y: cv2.resize(cv2.remap(im, x, y, cv2.INTER_LINEAR), None, fx=SCALE, fy=SCALE,
                                         interpolation=cv2.INTER_AREA)
-    d = matcher().compute(small(l8, *maps[:2]), small(r8, *maps[2:])).astype(np.float32) / 16 / SCALE
+    left_small = small(l8, *maps[:2])
+    d = matcher().compute(left_small, small(r8, *maps[2:])).astype(np.float32) / 16 / SCALE
+    d[~trusted(left_small)] = -1
     z = np.where(d > 1, FX * BASELINE_MM / 1000 / np.maximum(d, 1), np.nan)
     z[z > FAR] = np.nan
     return RAYS * z
@@ -100,10 +113,11 @@ def height_map(p):
     """Map squares: top of what stands there, the ground below it, and how many points were seen."""
     cell = cells_of(p).ravel()
     keep = cell >= 0
-    c, h = cell[keep], p[2].ravel()[keep]
-    order = np.lexsort((h, c))
-    c, h = c[order], h[order]
-    n = np.bincount(c, minlength=NX * NY)
+    # square number and height (mm) packed into one whole number, which sorts much faster
+    key = (cell[keep].astype(np.int32) << 11) | np.round((p[2].ravel()[keep] + HIGHEST) * 1000).astype(np.int32)
+    key.sort()
+    n = np.bincount(key >> 11, minlength=NX * NY)
+    h = (key & 2047) / 1000 - HIGHEST
     start = np.cumsum(n) - n
     use = np.flatnonzero(n >= 4)
     low, top = np.full(NX * NY, np.nan), np.full(NX * NY, np.nan)
@@ -186,7 +200,8 @@ def prepare(folder, rows, areas):
         small = p[:, ::2, ::2]
         cell = cells_of(small)
         area = np.bincount(np.append(cell[(cell >= 0) & (inside > 0)], 0), minlength=NX * NY) > 0
-        places[pos] = dict(frame=frame, top=top, ground=ground, area=area.reshape(NY, NX), slope=steep(ground))
+        places[pos] = dict(frame=frame, top=top, ground=ground, area=area.reshape(NY, NX), slope=steep(ground),
+                           inside=inside > 0, laser=pixel_heights(small, ground)[0].astype(np.float32))
     return dict(maps=maps, left=left, pairs=pairs, places=places)
 
 
@@ -255,16 +270,16 @@ def sort_out(v, boxes, place, limit):
         ok = np.isfinite(v["high"][box_pixels(b)])
         seen_tall[i] = (part > 0).sum() >= max(MIN_POINTS, 0.1 * ok.sum())
 
-    # tall things on the map: does the laser also see something standing there?
-    real = place["top"] - place["ground"]
-    wide = ndimage.maximum_filter(np.where(np.isnan(real), -1, real), 3)
+    # tall things on the test ground: does the laser see something standing in the same part of the photo?
     false = 0
-    for k in np.unique(lab[place["area"] & (lab > 0)]):
-        here = lab == k
-        if (here & place["area"]).sum() < 0.5 * here.sum() or (wide[here] < 0).mean() > 0.5:
-            continue
-        false += wide[here].max() < limit / 2
-    return dict(boxed=boxed, blocked=(boxed & tall_box) | seen_tall, by_height=seen_tall, false_tall=int(false), **count)
+    for k in np.unique(flag[place["inside"] & (flag > 0)]):
+        here = flag == k
+        real = place["laser"][here & place["inside"]]
+        real = real[np.isfinite(real)]
+        if real.size >= 0.5 * here.sum():
+            false += np.percentile(real, 90) < limit / 2
+    return dict(boxed=boxed, blocked=(boxed & tall_box) | seen_tall, by_height=seen_tall, false_tall=int(false),
+                **count)
 
 
 def margin_for(views, sizes, group):
@@ -288,10 +303,13 @@ def picture(items, path):
         im = to8(read(v["world"]["pairs"][(r["pos"], r["folder_light"], r["sun"], r["exposure_ms"])]["left"]))
         im = cv2.remap(im, *v["world"]["maps"][:2], cv2.INTER_LINEAR)
         im = cv2.cvtColor(cv2.resize(im, None, fx=SCALE, fy=SCALE, interpolation=cv2.INTER_AREA), cv2.COLOR_GRAY2BGR)
-        hue = cv2.applyColorMap(np.uint8(np.clip(np.nan_to_num(v["high"].astype(np.float32)) / 0.25, 0, 1) * 255), cv2.COLORMAP_TURBO)
+        tone = np.clip(np.nan_to_num(v["high"].astype(np.float32)) / 0.25, 0, 1)
+        hue = cv2.applyColorMap(np.uint8(tone * 255), cv2.COLORMAP_TURBO)
         hue[~np.isfinite(v["high"])] = 40
         flag = np.append(standing(v["top"], v["ground"], limit).ravel(), 0)[v["cell"]] > 0
         flag &= v["high"] >= limit * 0.6
+        blind = ~np.isfinite(v["high"]) & place["inside"]
+        im[blind] = (0.6 * im[blind] + np.array([80, 20, 55])).astype(np.uint8)
         im[flag] = (0.45 * im[flag] + 0.55 * np.array([40, 40, 230])).astype(np.uint8)
         for b in boxes:
             h = box_height(v["high"], b)
@@ -308,7 +326,8 @@ def picture(items, path):
     rows = [np.hstack(tiles[i:i + 2]) for i in range(0, len(tiles) - len(tiles) % 2, 2)]
     cv2.imwrite(path, cv2.resize(np.vstack(rows), None, fx=0.6, fy=0.6, interpolation=cv2.INTER_AREA))
     print(f"\n  wrote {path}")
-    print("  left: red = blocked, yellow = caution, number = height in cm, ? = not measured.  right: height, 0 to 25 cm")
+    print("  left: red = blocked, yellow = caution, number = height in cm, ? = not measured, purple = blind.  "
+          "right: height, 0 to 25 cm")
 
 
 def share(a, b):
@@ -347,7 +366,8 @@ def main():
     by_name = {v["row"]["name"]: v for v in views}
 
     print("\nHOW GOOD ARE THE HEIGHTS, against NASA's laser")
-    print(f"  {'':<22s}{'rocks measured':>22s}{'typical error':>15s}{'9 of 10 within':>16s}{'reads low by':>14s}")
+    print(f"  {'':<22s}{'rocks measured':>22s}{'typical error':>15s}{'9 of 10 within':>16s}{'reads low by':>14s}"
+          f"{'ground measured':>18s}")
     quality = {}
     kinds = [("sun behind or side", lambda r: r["state"] == "sun" and r["sun"] != "180"),
              ("facing the Sun", lambda r: r["sun"] == "180"),
@@ -358,7 +378,9 @@ def main():
         x = np.array([p for p in pairs if np.isfinite(p[0])], float).reshape(-1, 2)
         ok = np.isfinite(x[:, 1])
         e = x[ok, 0] - x[ok, 1]
-        quality[name] = dict(measured=int(ok.sum()), rocks=len(x))
+        ground = float(np.mean([np.isfinite(v["high"][v["world"]["places"][v["row"]["pos"]]["inside"]]).mean()
+                                for v in views if pick(v["row"])]))
+        quality[name] = dict(measured=int(ok.sum()), rocks=len(x), ground=ground)
         text = f"{'-':>15s}{'-':>16s}{'-':>14s}"
         if ok.any():
             q = dict(median_error_m=float(np.median(np.abs(e))), p90_error_m=float(np.percentile(np.abs(e), 90)),
@@ -366,7 +388,7 @@ def main():
             quality[name].update(q)
             text = (f"{q['median_error_m'] * 100:12.1f} cm{q['p90_error_m'] * 100:13.1f} cm"
                     f"{q['median_low_m'] * 100:11.1f} cm")
-        print(f"  {name:<22s}{share(int(ok.sum()), len(x)):>22s}{text}")
+        print(f"  {name:<22s}{share(int(ok.sum()), len(x)):>22s}{text}{ground:18.0%}")
 
     block = {g: max(ROCK_LIMIT - margin_for(views, sizes, g), 0.05) for g in GROUPS}
     print("\n  a thing counts as blocked from this height, with the safety margin taken from the other groups:")
@@ -441,26 +463,27 @@ def main():
         print(f"  {T * 100:4.0f} cm {x['rocks']:21d}{x['tall']:24d}{x['false'] / max(x['photos'], 1):23.2f}")
     out["without_box"] = {f"{T:.2f}": x for T, x in tries.items()}
 
-    print(f"\nSTEEP GROUND, over {SLOPE_LIMIT:.0f} deg, sunlight and headlights")
-    print(f"  {'':<14s}{'steep squares found':>28s}{'flat ground called steep':>28s}")
-    out["steep"] = {}
+    print("\nSLOPE OF THE GROUND, against NASA's laser, sunlight and headlights")
+    print(f"  {'':<14s}{'typical error':>14s}" + "".join(f"{f'over {L:.0f} deg found':>20s}{'flat called so':>16s}" for L in SLOPES))
+    out["slope"] = {}
     for name, ts in (("terrain 11", ("11",)), ("terrain 12", ("12",)),
                      ("all others", tuple(t for t in worlds if t not in ("11", "12")))):
-        hit = real = wrong = flat = 0
+        pairs = []
         for v in views:
-            r = v["row"]
-            if r["terrain"] not in ts or r["state"] == "dark":
-                continue
-            place = v["world"]["places"][r["pos"]]
-            ok = place["area"] & np.isfinite(place["slope"]) & np.isfinite(v["slope"])
-            near = ndimage.binary_dilation(v["slope"] >= SLOPE_LIMIT, np.ones((3, 3)))
-            must = ok & (place["slope"] >= SLOPE_LIMIT)
-            calm = ok & (place["slope"] < SLOPE_LIMIT - 10)
-            hit, real = hit + int((must & near).sum()), real + int(must.sum())
-            wrong, flat = wrong + int((calm & (v["slope"] >= SLOPE_LIMIT)).sum()), flat + int(calm.sum())
-        out["steep"][name] = dict(found=hit, steep=real, wrong=wrong, flat=flat)
-        print(f"  {name:<14s}{(f'{hit / real:.0%} of {real}' if real else 'none there'):>28s}"
-              f"{(f'{wrong / flat:.1%}' if flat else '-'):>28s}")
+            r, place = v["row"], v["world"]["places"][v["row"]["pos"]]
+            if r["terrain"] in ts and r["state"] != "dark":
+                ok = place["area"] & np.isfinite(place["slope"]) & np.isfinite(v["slope"])
+                pairs.append(np.c_[place["slope"][ok], v["slope"][ok]])
+        if not pairs:
+            continue
+        x, text = np.concatenate(pairs), ""
+        out["slope"][name] = dict(error_deg=float(np.median(np.abs(x[:, 0] - x[:, 1]))))
+        for L in SLOPES:
+            steeper, flat = x[:, 0] >= L, x[:, 0] < L - 5          # found: within 3 degrees of the limit
+            hit, wrong = int((x[steeper, 1] >= L - 3).sum()), float((x[flat, 1] >= L).mean())
+            out["slope"][name][f"{L:.0f}"] = dict(found=hit, squares=int(steeper.sum()), flat_wrong=wrong)
+            text += f"{(f'{hit / steeper.sum():.0%} of {steeper.sum()}' if steeper.sum() >= 50 else 'too few'):>20s}{wrong:>16.1%}"
+        print(f"  {name:<14s}{out['slope'][name]['error_deg']:10.1f} deg{text}")
 
     some = [r for r in test if r["state"] == "sun"][:6]
     ms = []
