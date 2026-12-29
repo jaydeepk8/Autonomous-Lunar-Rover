@@ -34,7 +34,7 @@ PARAMS = {
         source="ground is built this far either side of the route"),
     "rock_min": dict(
         value=0.10, unit="m", tag="assumed",
-        source="smallest rock width built; smaller rocks are always driven over"),
+        source="smallest rock width built; anything smaller is left out"),
     "rock_max": dict(
         value=10.0, unit="m", tag="assumed",
         source="largest rock width built; the NASA rock laws are only stated below 2 m"),
@@ -79,7 +79,7 @@ CRATER_CLASSES = [
 ]
 FRESH_DEPTH = ((10.0, 0.10), (np.inf, 0.11))   # fresh depth / width below 10 m, and above
 
-FREE, ROCK, CRATER, STEEP, OUTSIDE = 0, 1, 2, 3, 255
+FREE, ROCK, CRATER, STEEP, CAUTION, OUTSIDE = 0, 1, 2, 3, 4, 255
 PROFILE_R = 3.0      # crater shapes are built out to 3 radii
 PROFILE_N = 151
 
@@ -94,6 +94,8 @@ LIMITATIONS = [
     "are shallower than the same table says, so wall slope and depth cannot both match; slope is matched.",
     "Craters over 20 m are taken from the 5 m elevation map, which may smooth them.",
     "Soft soil that looks normal is not modelled.",
+    "Rocks up to the height limit are marked caution whatever their shape; how sharp they are is not modelled.",
+    "Rocks narrower than 10 cm are not built.",
 ]
 
 
@@ -192,7 +194,7 @@ def _stamp_craters(z, x0, y0, res, cx, cy, D, table):
 
 
 @njit(cache=True)
-def _stamp_rocks(haz, x0, y0, res, rx, ry, D, code, outside):
+def _stamp_rocks(haz, x0, y0, res, rx, ry, D, code, outside, only_free):
     h, w = haz.shape
     for i in range(len(D)):
         reach = D[i] / 2.0 + res / 2.0      # count a cell as soon as the rock touches it
@@ -200,7 +202,7 @@ def _stamp_rocks(haz, x0, y0, res, rx, ry, D, code, outside):
         r0, r1 = int((y0 - ry[i] - reach) / res), int((y0 - ry[i] + reach) / res) + 1
         for r in range(max(r0, 0), min(r1 + 1, h)):
             for c in range(max(c0, 0), min(c1 + 1, w)):
-                if haz[r, c] == outside:
+                if haz[r, c] == outside or (only_free and haz[r, c] != 0):
                     continue
                 if np.hypot(x0 + c * res - rx[i], y0 - r * res - ry[i]) <= reach:
                     haz[r, c] = code
@@ -288,16 +290,18 @@ def build(route, ground="typical", crater_factor=1.0, seed=1, base_fn=None):
     haz[~np.isfinite(base)] = STEEP
     haz[dist > half] = OUTSIDE
     tall = rocks["h"] > p("rock_limit")
-    _stamp_rocks(haz, x0, y0, res, rocks["x"][tall], rocks["y"][tall], rocks["D"][tall], ROCK, OUTSIDE)
+    _stamp_rocks(haz, x0, y0, res, rocks["x"][tall], rocks["y"][tall], rocks["D"][tall], ROCK, OUTSIDE, False)
+    # caution must not hide a blocked cell
+    _stamp_rocks(haz, x0, y0, res, rocks["x"][~tall], rocks["y"][~tall], rocks["D"][~tall], CAUTION, OUTSIDE, True)
     return dict(x0=x0, y0=y0, res=res, route=route, area=area, hazard=haz, known=steep_known,
                 base=base, relief=relief, rocks=rocks, craters=craters, dist=dist,
                 ground=ground, crater_factor=crater_factor, seed=seed)
 
 
 def blocked_for_rover(hazard, res):
-    # cells where the rover's centre may not go
+    # cells where the rover's centre may not go, caution cells are allowed
     reach = p("rover_half_width") + p("clearance")
-    return distance_transform_edt(hazard == FREE) * res <= reach
+    return distance_transform_edt((hazard == FREE) | (hazard == CAUTION)) * res <= reach
 
 
 def to_cell(g, x, y):
@@ -336,7 +340,8 @@ def summary(g):
     km = route_length(g["route"]) / 1000.0
     half = p("rover_half_width")
     tall = ro["h"] > p("rock_limit")
-    hit = tall & (distance_to_line(g["route"], ro["x"], ro["y"]) <= half + ro["D"] / 2.0)
+    under = distance_to_line(g["route"], ro["x"], ro["y"]) <= half + ro["D"] / 2.0
+    hit, small = tall & under, ~tall & under
     steep = cr["wall"] > p("slope_limit")
     hit_c = steep & (distance_to_line(g["route"], cr["x"], cr["y"]) <= half + cr["D"] / 2.0)
     inside = g["hazard"] != OUTSIDE
@@ -347,8 +352,10 @@ def summary(g):
         rocks=int(tall.size), rocks_tall=int(tall.sum()),
         rocks_tall_per_cell=float(tall.sum() / g["area"] * 1600.0),
         craters=int(steep.size), craters_steep=int(steep.sum()),
-        rock_hits_per_km=float(hit.sum() / km), crater_hits_per_km=float(hit_c.sum() / km),
+        rock_hits_per_km=float(hit.sum() / km), small_per_km=float(small.sum() / km),
+        crater_hits_per_km=float(hit_c.sum() / km),
         share_rock=float((g["hazard"][inside] == ROCK).mean()),
+        share_caution=float((g["hazard"][inside] == CAUTION).mean()),
         share_crater=float((g["hazard"][inside] == CRATER).mean()),
         share_steep=float((g["hazard"][inside] == STEEP).mean()),
         share_blocked=float(blocked_for_rover(g["hazard"], g["res"])[inside].mean()),
@@ -359,7 +366,7 @@ def save(g, path, extra=None):
     meta = dict(ground=g["ground"], crater_factor=g["crater_factor"], seed=g["seed"],
                 params={k: v["value"] for k, v in PARAMS.items()},
                 rock_law=ROCK_LAWS[g["ground"]], crater_law=CRATER_LAW,
-                codes=dict(free=FREE, rock=ROCK, crater=CRATER, steep_known=STEEP, outside=OUTSIDE),
+                codes=dict(free=FREE, rock=ROCK, crater=CRATER, steep_known=STEEP, caution=CAUTION, outside=OUTSIDE),
                 summary=summary(g), limitations=LIMITATIONS, **(extra or {}))
     ro, cr = g["rocks"], g["craters"]
     out = g["hazard"] == OUTSIDE
@@ -437,7 +444,8 @@ def main():
     print(f"rock limit {p('rock_limit') * 100:.0f} cm, crater wall limit {p('slope_limit'):.0f} deg, "
           f"strip {2 * p('strip_half'):.0f} m wide at {p('res')} m\n")
     print(f"  {'ground':<9s} {'craters':>7s} {'tall rocks':>11s} {'per cell':>9s} {'rock hits':>10s} "
-          f"{'crater hits':>12s} {'rock':>6s} {'crater':>7s} {'steep':>6s} {'no-go':>6s} {'way through':>12s}")
+          f"{'crater hits':>12s} {'small rocks':>12s} {'rock':>6s} {'caution':>8s} {'crater':>7s} "
+          f"{'steep':>6s} {'no-go':>6s} {'way through':>12s}")
     s = None
     for ground in ROCK_LAWS:
         for factor in (1.0, 2.0):
@@ -447,11 +455,14 @@ def main():
             s = save(g, path, dict(route_info=info))["summary"]
             print(f"  {ground:<9s} {factor:6.0f}x {s['rocks_tall']:11d} {s['rocks_tall_per_cell']:9.1f} "
                   f"{s['rock_hits_per_km']:7.1f}/km {s['crater_hits_per_km']:9.1f}/km "
-                  f"{s['share_rock']:6.1%} {s['share_crater']:7.2%} {s['share_steep']:6.1%} "
+                  f"{s['small_per_km']:9.0f}/km "
+                  f"{s['share_rock']:6.1%} {s['share_caution']:8.1%} {s['share_crater']:7.2%} "
+                  f"{s['share_steep']:6.1%} "
                   f"{s['share_blocked']:6.1%} {'yes' if s['way_all'] else 'NO':>12s}"
                   f"   {time.time() - t0:.0f} s", flush=True)
     print(f"\n  way through using only the known steep ground: {'yes' if s['way_known'] else 'NO'}")
     print("  hits   : obstacles the rover would touch if it drove the planned line without looking")
+    print(f"  small  : rocks up to {p('rock_limit') * 100:.0f} cm tall that pass under the rover on that line (caution)")
     print("  no-go  : share of the strip where the rover's centre may not go")
     print("  saved in results/ground/\n")
 

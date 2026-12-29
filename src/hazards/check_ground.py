@@ -12,7 +12,7 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
 
 import ground as gr
-from ground import (ROCK_LAWS, CRATER_LAW, CRATER_CLASSES, FREE, ROCK, CRATER, STEEP, OUTSIDE,
+from ground import (ROCK_LAWS, CRATER_LAW, CRATER_CLASSES, FREE, ROCK, CRATER, STEEP, CAUTION, OUTSIDE,
                     build, count_law, summary, p)
 
 TEST_ROUTE = np.array([[0.0, 0.0], [1500.0, 0.0]])   # flat test ground, 1.5 km straight
@@ -93,6 +93,19 @@ def check_grid(g, ground):
     missed = int(((v != ROCK) & (v != OUTSIDE)).sum())
     print(f"  {ground:<8s} tall rocks missing from the obstacle map: {missed}  "
           f"{verdict(ground + ' rocks on the map', missed == 0)}")
+    low = ~t
+    r = np.rint((g["y0"] - ro["y"][low]) / g["res"]).astype(int)
+    c = np.rint((ro["x"][low] - g["x0"]) / g["res"]).astype(int)
+    ok = (r >= 0) & (c >= 0) & (r < g["hazard"].shape[0]) & (c < g["hazard"].shape[1])
+    lost = int((g["hazard"][r[ok], c[ok]] == FREE).sum())
+    print(f"  {ground:<8s} small rocks still marked as free ground: {lost}  "
+          f"{verdict(ground + ' small rocks are caution', lost == 0)}")
+    bare = np.where(g["hazard"] == CAUTION, FREE, g["hazard"])
+    same = np.array_equal(gr.blocked_for_rover(bare, g["res"]), gr.blocked_for_rover(g["hazard"], g["res"]))
+    print(f"  {ground:<8s} caution cells leave the no-go area as it was: "
+          f"{verdict(ground + ' caution is not blocked', same)}")
+    print(f"  {ground:<8s} small rocks under the rover {s['small_per_km']:.0f} per km, "
+          f"caution on {s['share_caution']:.1%} of the ground")
     print(f"  {ground:<8s} tall rocks per 40 m cell {s['rocks_tall_per_cell']:.1f}, no-go area "
           f"{s['share_blocked']:.1%}, way through: {'yes' if s['way_all'] else 'NO'}\n")
 
@@ -110,7 +123,7 @@ def compare_surveys():
 
 
 def plot(grounds, path="figures/ground_strip.png"):
-    colors = ["#eceff1", "#3b3f45", "#f47230", "#cf3f3b"]
+    colors = ["#eceff1", "#3b3f45", "#f47230", "#cf3f3b", "#f2c230"]
     fig, axes = plt.subplots(len(grounds), 1, figsize=(8.2, 3.9 * len(grounds)), squeeze=False)
     for ax, g in zip(axes[:, 0], grounds):
         res, mid = g["res"], g["route"].mean(axis=0)
@@ -124,9 +137,9 @@ def plot(grounds, path="figures/ground_strip.png"):
         z = g["relief"][r0:r1, c0:c1]
         gy, gx = np.gradient(z, res)
         ax.imshow(gx - gy, cmap="gray", extent=ext, vmin=-0.6, vmax=0.6, interpolation="none")
-        ax.imshow(np.ma.masked_where(~nogo | (haz != FREE), nogo), cmap=ListedColormap(["#257de0"]),
-                  alpha=0.28, extent=ext, interpolation="none")
-        ax.imshow(np.ma.masked_where((haz == FREE) | (haz == OUTSIDE), haz), extent=ext, vmin=0, vmax=3,
+        ax.imshow(np.ma.masked_where(~nogo | ((haz != FREE) & (haz != CAUTION)), nogo),
+                  cmap=ListedColormap(["#257de0"]), alpha=0.28, extent=ext, interpolation="none")
+        ax.imshow(np.ma.masked_where((haz == FREE) | (haz == OUTSIDE), haz), extent=ext, vmin=0, vmax=4,
                   cmap=ListedColormap(colors), interpolation="none")
         x = (g["route"][:, 0] - g["x0"]) - c0 * res
         y = (r1 * res) - (g["y0"] - g["route"][:, 1])
@@ -135,11 +148,12 @@ def plot(grounds, path="figures/ground_strip.png"):
         ax.set_title(f"{g['ground'].capitalize()} ground", loc="left", fontsize=10)
         ax.set_xlabel("metres"); ax.set_ylabel("metres")
     handles = [Patch(color=colors[1], label=f"Rock taller than {p('rock_limit') * 100:.0f} cm"),
+               Patch(color=colors[4], label="Smaller rock (caution)"),
                Patch(color=colors[2], label=f"Crater wall over {p('slope_limit'):.0f} deg"),
                Patch(color="#257de0", alpha=0.28, label="Too close for the rover"),
                plt.Line2D([], [], color="#00b894", label="Planned route")]
-    fig.legend(handles=handles, loc="lower center", ncol=4, frameon=False, fontsize=8.5)
-    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8.5)
+    fig.tight_layout(rect=(0, 0.08, 1, 1))
     os.makedirs("figures", exist_ok=True)
     fig.savefig(path, dpi=200, facecolor="white")
     plt.close(fig)
