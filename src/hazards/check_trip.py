@@ -11,7 +11,7 @@ from loads import p as load_p
 from sight import Sight
 from trip import Trip, easy_start, pick_target
 
-RESULTS = []
+RESULTS, FLOWN = [], []
 
 
 def verdict(name, ok):
@@ -29,6 +29,7 @@ def in_order(t, *names):
 
 
 def line(name, t, out, ok):
+    FLOWN.append(t)
     print(f"  {name:<34s}{out['result']:<24s}{out['driven']:6d} m{out['hours']:7.1f} h{out['battery_min']:7d} Wh   "
           f"{verdict(name, ok)}")
 
@@ -49,6 +50,127 @@ def energy(t):
         want += max(m * g * (math.sin(rise) + mu * math.cos(rise)), 0.0) * d / eta / 3600.0
         got += p0[3] - p1[3]
     return got, want
+
+
+def way_back(trip, target, start, hour, spare, W):
+    keep = tr.PARAMS["old_path"]["value"]
+    tr.PARAMS["old_path"]["value"] = 99.0
+    t = trip()
+    out = t.fly(target, start, hour)
+    turn = np.argmax([e["event"] == "target" for e in t.log])
+    n = sum(row[0] <= t.log[turn]["t"] for row in t.track)
+    xy = np.array(t.track)[:, 1:3]
+    far = np.array([np.hypot(*(xy[:n] - v).T).min() for v in xy[n:]])
+    line("home on its own wheel marks", t, out, in_order(t, "target", "goes home on the old path", "in sunlight", "done")
+         and np.median(far) < 0.5 and out["hits_back"] <= out["hits"] - out["hits_back"])
+    print(f"  {'':<34s}half of the way back is within {np.median(far):.2f} m of the way there")
+
+    t = trip(ground="typical")
+    turn_back = t.turn_back
+
+    def cut():
+        turn_back()
+        t.old = t.old[:len(t.old) // 2]
+    t.turn_back = cut
+    out = t.fly(target, start, hour)
+    line("old path does not reach the Sun", t, out, in_order(t, "target", "goes home on a new path", "in sunlight", "done"))
+    tr.PARAMS["old_path"]["value"] = keep
+
+    weight = tr.rt.PARAMS["through"]["value"]
+    tr.rt.PARAMS["through"]["value"] = 1.0
+    t = trip(ground="typical")
+    turned = t.turn_back
+
+    def wall():
+        turned()
+        t.old = None
+        r, c = divmod(t.square(*t.where), W.shape[1])
+        t.router.level[max(r - 2, 0):r + 3, max(c - 2, 0):c + 3] = tr.BAD
+        t.router.level[max(r - 1, 0):r + 2, max(c - 1, 0):c + 2] = tr.EASY
+        t.router.level[r - 2, c - 2] = tr.EASY
+    t.turn_back = wall
+    out = t.fly(target, start, hour)
+    line("the way around is too long", t, out,
+         in_order(t, "target", "crosses rocky ground, the way around is too long", "in sunlight", "done"))
+    tr.rt.PARAMS["through"]["value"] = weight
+
+    t = trip(ground="typical")
+    drove, left = t.drove, [1]
+
+    def leak(*k):
+        drove(*k)
+        if left and t.turned and t.driven > t.turned[0] + 60.0:
+            left.pop()
+            t.st.soc = t.reserve + 0.5 * t.left[t.path.index(t.square(*t.trail[-1]))]
+    t.drove = leak
+    t.sun_comes = lambda idx: None
+    out = t.fly(target, start, hour)
+    line("battery drops on the way home", t, out, in_order(t, "target", "battery low", "in sunlight", "done"))
+
+    t = trip(ground="typical", battery=W.cap - spare + 150.0)
+    long_way, turn_cost, said = [1], t.turn_cost, []
+
+    def watch(leg, path):
+        if long_way and t.driven > 60.0:
+            long_way.pop()
+            path = np.vstack([path, path[::-1]] * 5)
+            said.append(turn_cost(leg, path))
+            return said[0]
+        return turn_cost(leg, path)
+    t.turn_cost = watch
+    out = t.fly(target, start, hour)
+    line("a turn needs too much battery", t, out, said == ["battery low"] and in_order(t, "goes on", "battery low")
+         and out["result"] != "lost")
+
+
+def rules():
+    pick, twice = [], 0
+    for t in FLOWN:
+        pick += [(e["event"].endswith("old path"), e["old"], e["new"]) for e in t.log if "old" in e and "new" in e]
+        rocks = [(x, y) for x, y, _ in t.felt]
+        twice += len(rocks) - len(set(rocks))
+    limit = tr.PARAMS["old_path"]["value"]
+    wrong = sum(use != (old <= limit * new + 1.0) and abs(old - limit * new) > 2.0 for use, old, new in pick)
+    forced = sum(use and old > limit * new + 2.0 for use, old, new in pick)
+    print(f"  old or new path home: {len(pick)} choices, {sum(u for u, _, _ in pick)} old, {wrong - forced} against the rule   "
+          f"{verdict('old or new path', len(pick) > 3 and wrong == forced)}")
+    print(f"  rocks hit a second time: {twice} of {sum(len(t.felt) for t in FLOWN)}   {verdict('rocks hit twice', twice == 0)}")
+
+
+def giving_up(W, planner, make, n=40):
+    rng, wrong, seen, charged, full = np.random.default_rng(5), 0, 0, 0, W.cap
+    floor = tr.rt.floor_Wh(full)
+    ok = np.flatnonzero(planner.terr["passable"])
+    for _ in range(50 * n):
+        if seen >= n:
+            break
+        t = make()
+        ro, hour = t.router, float(rng.integers(0, 640))
+        ro.mark(rng.choice(ok, ok.size // 10), tr.rt.CAREFUL)
+        home = planner.view_at(hour)["home"].ravel()
+        near = np.flatnonzero(np.isfinite(home) & (home > 20.0) & (home < 900.0))
+        if near.size < 2:
+            continue
+        start = int(rng.choice(near))
+        r, c = np.divmod(near, W.shape[1])
+        close = near[np.hypot(r - start // W.shape[1], c - start % W.shape[1]) < 40]
+        target = int(close[np.argsort(home[close])[int(rng.uniform(0.6, 1.0) * close.size)]])
+        battery = float(rng.uniform(0.6, 0.85)) * full
+        plan = ro.plan(start, target, hour, battery, full, t.reserve)
+        if plan["action"] == "go":
+            continue
+        seen += 1
+        charged += plan["action"] == "charge"
+        if plan["action"] == "charge":
+            continue
+        lit = np.flatnonzero(ro.costs(hour)[4] & (ro.level != tr.BAD))
+        far = ro.reach(start, hour)[lit]
+        for v in lit[np.argsort(far)[:15]]:
+            if far[lit == v][0] <= battery - t.reserve and ro.new_route(v, target, hour, full, floor)["action"] == "go":
+                wrong += 1
+                break
+    print(f"  short of battery: {seen} cases, {charged} charge first, {seen - charged} give up, {wrong} wrong   "
+          f"{verdict('gives up only when charging cannot help', seen >= n and charged and wrong == 0)}")
 
 
 def charging_places(W, planner, make, n=60):
@@ -144,6 +266,7 @@ def main(world=None, planner=None, base_fn=None):
     line("battery drops while driving", t, out, in_order(t, "goes on", "battery low", "goes to charge", "charged", "target")
          and out["result"] == "done")
 
+    way_back(trip, target, start, hour, spare, W)
     tr.PARAMS["can_drive"]["value"] = 1.0
     t = trip(ground="typical")
     t.fault_at = [250.0]
@@ -207,6 +330,8 @@ def main(world=None, planner=None, base_fn=None):
 
     print(f"\n  energy in shadow: battery {got:.1f} Wh, formula {want:.1f} Wh   "
           f"{verdict('energy', want > 50 and abs(got / want - 1) < 0.02)}")
+    rules()
+    giving_up(W, planner, trip)
     charging_places(W, planner, trip)
     bad = [n for n, ok in RESULTS if not ok]
     print(f"\n  {len(RESULTS) - len(bad)} of {len(RESULTS)} checks passed" + "".join(f"\n  FAIL  {n}" for n in bad) + "\n")

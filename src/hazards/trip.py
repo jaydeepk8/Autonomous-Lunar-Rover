@@ -6,7 +6,7 @@ import json
 import math
 import os
 import numpy as np
-from scipy.ndimage import label
+from scipy.ndimage import binary_dilation, label
 
 import ground as gr
 import route as rt
@@ -28,12 +28,19 @@ PARAMS = {
     "hits_m": dict(value=50.0, unit="m", tag="assumed", source="see hits_max"),
     "back_out": dict(value=5.0, unit="m", tag="assumed", source="backs out this far past the edge of rocky ground"),
     "reverse": dict(value=20.0, unit="m", tag="assumed", source="reverses this far on its own track when it is stuck without a view"),
+    "old_path": dict(value=1.3, unit="-", tag="derived", sweep=(0.0, 99.0),
+                     source="the old path is taken home up to this many times the cost of a new one; on 11 test trips "
+                            "new ground needed about 1.3 times more than expected"),
+    "old_near": dict(value=10.0, unit="m", tag="assumed", source="the rover counts as on the old path when this close"),
     "back_most": dict(value=80.0, unit="m", tag="assumed", source="never backs out further than this"),
-    "charge_to": dict(value=0.98, unit="-", tag="assumed", source="share of the battery at which it drives on"),
+    "charge_to": dict(value=0.995, unit="-", tag="assumed", source="share of the battery at which it drives on"),
     "charges_max": dict(value=3, unit="-", tag="assumed", source="then the target is given up"),
     "tries_max": dict(value=8, unit="-", tag="assumed", source="new routes without getting closer_m closer, then the target is given up"),
     "closer_m": dict(value=200.0, unit="m", tag="assumed", source="see tries_max"),
     "stand": dict(value=15.0, unit="m", tag="assumed", source="the trip starts on free ground this close to the planned start"),
+    "last_try": dict(value=3.0, unit="-", tag="derived",
+                     source="when nothing else is left it tries a way up to this many times over the battery; the planned "
+                            "cost holds the risk of faults, without a fault a third of it was used on 11 test trips"),
     "wait_h": dict(value=2.0, unit="h", tag="assumed", source="sleeps this long before it looks for sunlight again"),
     "max_h": dict(value=240.0, unit="h", tag="assumed", source="same as Phase 3"),
     "can_drive": dict(value=0.5, unit="-", tag="assumed", sweep=(0.0, 1.0),
@@ -58,6 +65,12 @@ class Leg(Drive):
             r, c = (g["y0"] - y) / res, (x - g["x0"]) / res
             a, b = np.ogrid[:self.felt.shape[0], :self.felt.shape[1]]
             self.felt |= np.hypot(a - r, b - c) <= D / 2 / res + 0.5
+        if trip.trail:
+            xy = np.array(trip.trail)
+            r, c = np.rint((g["y0"] - xy[:, 1]) / res).astype(int), np.rint((xy[:, 0] - g["x0"]) / res).astype(int)
+            ok = (r >= 0) & (c >= 0) & (r < self.sure.shape[0]) & (c < self.sure.shape[1])
+            self.sure[r[ok], c[ok]] = True
+            self.sure = binary_dilation(self.sure, np.ones((3, 3)))
 
     def square(self, cell):
         return self.trip.square(*self.xy(cell))
@@ -72,6 +85,9 @@ class Leg(Drive):
         self.mix = t.light_at(self.square(self.pos), math.degrees(math.atan2(ty - y, tx - x)))
         path = self.path() if t.blind else super().look(to)
         t.lamps_on = "headlights" in self.mix
+        if path is not None and t.aim == "target":
+            self.verdict = t.turn_cost(self, path)
+            path = None if self.verdict else path
         return path
 
     def go(self, cell):
@@ -107,6 +123,8 @@ class Trip:
         self.blind, self.stopped = blind, 0
         self.careful &= not blind
         self.recent, self.trail, self.fault_at = [], [], []
+        self.old, self.back, self.turned = None, None, None
+        self.extra, self.low_at = 0.0, -math.inf
 
     def square(self, x, y):
         w = self.w
@@ -156,6 +174,20 @@ class Trip:
         hours = np.arange(0.0, max(most, 0.0) + 1e-9, 0.5)
         lit = np.flatnonzero(self.power_ahead(idx, hours)[:, 0] >= charge_power())
         return float(hours[lit[0]]) if len(lit) else None
+
+    def sun_near(self, here):
+        # sleep first, then drive to a place that has sunlight by then
+        free = self.st.soc - self.reserve
+        cost = self.router.reach(here, self.hour())
+        cells = np.flatnonzero(cost <= free)
+        hours = np.arange(0.5, max(free, 0.0) / load_p("P_hibernate"), 0.5)
+        if not len(cells) or not len(hours):
+            return None
+        total = hours[:, None] * load_p("P_hibernate") + cost[cells]
+        ok = (total <= free) & (self.power_ahead(cells, hours) >= charge_power())
+        if not ok.any():
+            return None
+        return float(hours[np.unravel_index(np.where(ok, total, np.inf).argmin(), ok.shape)[0]])
 
     def say(self, event, **more):
         st = self.st
@@ -207,35 +239,50 @@ class Trip:
             self.recent = []
             return "too many hits"
         idx = leg.square(leg.pos)
-        if self.aim == "sun":
-            return "sunlight" if self.w.charging(idx, st.t) else None
+        if self.aim == "sun" and self.w.charging(idx, st.t):
+            return "sunlight"
+        if self.creeping:
+            return None
         if st.t - self.planned_at >= p("refresh_h"):
             return "sun moved"
-        if self.aim == "charge":
-            return None
         if idx != self.last_square:
             self.last_square = idx
             i = self.path.index(idx) if idx in self.path else None
-            if i is not None and st.soc - self.floor < self.left[i]:
+            if i is not None and st.soc - self.limit < self.left[i]:
                 return "battery low"
         return None
 
-    def budget_left(self, plan):
+    def ahead(self, path, factor=None):
         E = self.router.energy(self.hour())
-        steps = [rt.path_cost(self.path[i:i + 2], E, self.w.shape) for i in range(len(self.path) - 1)]
-        ahead = np.r_[np.cumsum(steps[::-1])[::-1], 0.0] * rt.p("detour")
-        return ahead + plan["home"]
+        steps = [rt.path_cost(path[i:i + 2], E, self.w.shape) for i in range(len(path) - 1)]
+        return np.r_[np.cumsum(steps[::-1])[::-1], 0.0] * (factor or rt.p("detour"))
+
+    def turn_cost(self, leg, path):
+        # battery for the way around, then the rest of the trip and the way home
+        i, j = self.part
+        plain = sum(math.dist(self.centre(a), self.centre(b)) for a, b in zip(self.path[i:j], self.path[i + 1:j + 1]))
+        per_m = (self.left[i] - self.left[j]) / rt.p("detour") / plain
+        metres = np.hypot(*np.diff(path, axis=0).T).sum() * leg.res
+        need = metres * per_m + self.left[j]
+        if need <= self.st.soc - self.limit:
+            return None
+        here = leg.square(leg.pos)
+        planned = self.left[self.path.index(here)] if here in self.path else self.left[i]
+        self.extra = (self.extra if self.driven - self.low_at < 5.0 else 0.0) + max(need - planned, 0.0) + 1.0
+        self.low_at = self.driven
+        return "battery low"
 
     def hour(self):
         return float(self.w.plan_time(self.st.t))
 
-    def drive_to(self, path, aim):
-        self.path, self.aim = path, aim
+    def drive_to(self, path, aim, left, limit, points=None):
+        self.path, self.aim, self.left, self.limit = path, aim, left, limit
+        points = points or [self.centre(v) for v in path]
         self.last_square, self.planned_at = path[0], self.st.t
         i = 0
         while i < len(path) - 1:
             j = min(i + p("section"), len(path) - 1)
-            pts = [self.where] + [self.centre(v) for v in path[i + 1:j + 1]]
+            pts, self.part = [self.where] + points[i + 1:j + 1], (i, j)
             end = self.section(np.array(pts))
             if end != "arrived":
                 return end
@@ -354,6 +401,9 @@ class Trip:
         for s in np.unique(idx):
             v = np.average(rocks[idx == s], weights=m.area[a, b][idx == s])
             self.router.mark(s, BAD if v > rocky_p("too_rocky") else rt.CAREFUL if v > rocky_p("careful") else EASY)
+        for x, y, _ in self.felt[len(self.felt) - len(new):]:
+            if self.router.level.flat[self.square(x, y)] in (rt.UNSEEN, EASY):
+                self.router.mark(self.square(x, y), rt.CAREFUL)
         if end in GROUND:
             self.router.close(self.shut(leg, here))
 
@@ -402,8 +452,9 @@ class Trip:
         self.say("fault, waits here")
         return self.rest(w.T_rec, False)
 
-    def to_sun(self, path, aim="sun"):
-        end = self.drive_to(path, aim) if len(path) > 1 else "sunlight"
+    def to_sun(self, path, aim="sun", left=None, points=None):
+        left = self.ahead(path) if left is None else left
+        end = self.drive_to(path, aim, left, self.reserve, points) if len(path) > 1 else "sunlight"
         end = "sunlight" if end == "arrived" else end
         self.say("in sunlight" if end == "sunlight" else end)
         return end
@@ -426,7 +477,17 @@ class Trip:
             self.say("sleeps until the Sun comes", hours=round(hours, 1))
             self.st.waits += 1
             return "rested" if self.rest(max(hours, 0.5), True) else "battery empty"
+        hours = self.sun_near(here) if self.lamps else None
+        if hours is not None:
+            self.say("sleeps, then drives to sunlight", hours=round(hours, 1))
+            self.st.waits += 1
+            return "rested" if self.rest(hours, True) else "battery empty"
         r = self.router.way_home(here, self.hour(), self.st.soc, self.reserve, through=True)
+        if r["path"] is None and self.lamps:
+            last = self.router.way_home(here, self.hour(), math.inf, 0.0)
+            if last["path"] and last["back"] <= p("last_try") * (self.st.soc - self.reserve):
+                self.say("tries for sunlight with the last battery", squares=len(last["path"]))
+                return self.to_sun(last["path"], left=np.zeros(len(last["path"])))
         if r["path"] is None:
             self.say("sleeps and waits for the Sun")
             self.st.waits += 1
@@ -441,7 +502,67 @@ class Trip:
 
     def give_up(self, why):
         self.say("gives up the target", why=why)
-        self.why, self.want = why, None
+        self.why = why
+        self.turn_back()
+
+    def turn_back(self):
+        self.want, self.turned = None, (self.driven, len(self.hits))
+        self.router.unseen = rt.p("unseen_home")
+        self.old = np.array(self.trail[::-1]) if len(self.trail) > 1 else None
+
+    def old_way(self):
+        if self.old is None:
+            return None
+        d = np.hypot(*(self.old - self.where).T)
+        if d.min() > p("old_near"):
+            return None
+        xy = np.vstack([self.where, self.old[d.argmin():]])
+        path, points, metres = [], [], []
+        s = np.array([self.square(*v) for v in xy])
+        cut = np.r_[0, np.flatnonzero(np.diff(s)) + 1, len(s)]
+        for a, b in zip(cut[:-1], cut[1:]):
+            v = int(s[a])
+            if v in path:
+                k = path.index(v) + 1
+                del path[k:], points[k:], metres[k:]
+                continue
+            path.append(v)
+            points.append(tuple(xy[(a + b) // 2]))
+            metres.append(np.hypot(*np.diff(xy[max(a - 1, 0):b], axis=0).T).sum())
+            if self.w.charging(v, self.st.t):
+                break
+        else:
+            return None
+        plain = sum(math.dist(self.centre(a), self.centre(b)) for a, b in zip(path[:-1], path[1:]))
+        left = self.ahead(path, max(sum(metres) / plain, 1.0) if plain else 1.0)
+        return dict(path=path, points=points, left=left, back=float(left[0]))
+
+    def go_home(self, here):
+        spare = self.st.soc - self.reserve
+        new, old = self.router.way_home(here, self.hour(), self.st.soc, self.reserve), self.old_way()
+        old = old if old and old["back"] <= spare else None
+        if new["path"] is None and old is None:
+            return self.last_way()
+        use_old = old and (new["path"] is None or old["back"] <= p("old_path") * new["back"])
+        cost = {k: round(float(v["back"])) for k, v in (("old", old), ("new", new)) if v and v["path"]}
+        self.back = self.back or ("old" if use_old else "new")
+        if not use_old:
+            cross = self.router.way_home(here, self.hour(), self.st.soc, self.reserve, through=True)["path"] or []
+            bad = [i for i, v in enumerate(cross) if i and self.router.level.flat[v] == BAD]
+            if bad:
+                return self.cross(cross[:bad[-1] + 2], len(bad))
+        self.say("goes home on the old path" if use_old else "goes home on a new path",
+                 squares=len((old if use_old else new)["path"]), **cost)
+        if use_old:
+            return self.to_sun(old["path"], left=old["left"], points=old["points"])
+        return self.to_sun(new["path"])
+
+    def cross(self, path, n):
+        self.say("crosses rocky ground, the way around is too long", squares=n)
+        self.creeping = True
+        end = self.to_sun(path)
+        self.creeping = False
+        return end
 
     def step(self):
         w, st = self.w, self.st
@@ -451,15 +572,13 @@ class Trip:
                 return "home"
             if not self.lamps:
                 return self.last_way()
-            r = self.router.way_home(here, self.hour(), st.soc, self.reserve)
-            if r["path"] is None:
-                return self.last_way()
-            self.say("goes to sunlight", squares=len(r["path"]))
-            return self.to_sun(r["path"])
+            return self.go_home(here)
         left = math.dist(self.where, self.centre(self.want))
         if left < self.best - p("closer_m"):
             self.best, self.tries = left, 0
-        r = self.router.plan(here, self.want, self.hour(), st.soc, w.cap, self.reserve, self.fill)
+        if self.driven - self.low_at > 40.0:
+            self.extra = 0.0
+        r = self.router.plan(here, self.want, self.hour(), st.soc - self.extra, w.cap, self.reserve, self.fill)
         if r["action"] == "charge" and self.charges >= p("charges_max"):
             r = dict(r, action="home", reason="too many charges")
         if r["action"] == "charge":
@@ -469,13 +588,14 @@ class Trip:
                 self.charge()
             return end
         if r["action"] == "go":
-            self.path = r["path"]
-            self.left = self.budget_left(r)
-            self.say("goes on", squares=len(self.path), spare=round(r["spare"]))
-            end = self.drive_to(self.path, "target") if len(self.path) > 1 else "arrived"
+            path = r["path"]
+            self.say("goes on", squares=len(path), spare=round(r["spare"]))
+            left = self.ahead(path) + r["home"]
+            end = self.drive_to(path, "target", left, self.floor) if len(path) > 1 else "arrived"
             if end == "arrived":
-                self.reached, self.want = True, None
+                self.reached = True
                 self.say("target")
+                self.turn_back()
             else:
                 self.say(end)
             return end
@@ -512,7 +632,8 @@ class Trip:
             elif result is None and st.t - t0 > p("max_h"):
                 result = "out of time"
         self.say(result)
-        return dict(result=result, reached=self.reached, reason=self.why, hours=round(float(st.t - t0), 2),
+        at, before = self.turned or (self.driven, len(self.hits))
+        return dict(back=self.back, driven_back=round(self.driven - at), hits_back=len(self.hits) - before, result=result, reached=self.reached, reason=self.why, hours=round(float(st.t - t0), 2),
                     driven=round(self.driven), battery_min=round(st.min_soc), battery_end=round(st.soc),
                     hits=len(self.hits), small=self.small, steep=self.steep, new_routes=st.reroutes,
                     charges=self.charges, faults=st.faults, used=round(st.ledger), waits=st.waits, careful_m=round(self.careful_m),
@@ -539,7 +660,7 @@ def easy_start(world, start, seed, share):
 
 def show(trip, out):
     for e in trip.log:
-        more = "".join(f"   {k} {v}" for k, v in e.items() if k in ("why", "squares", "spare", "hours"))
+        more = "".join(f"   {k} {v}" for k, v in e.items() if k in ("why", "squares", "spare", "hours", "old", "new"))
         print(f"  {e['t']:7.2f} h{e['battery']:6d} Wh{e['driven']:6d} m   {e['event']}{more}")
     print(f"\n  {out['result']}: {out['hours']:.1f} h, {out['driven']} m driven, {out['shadow_m']} m in shadow, "
           f"{out['careful_m']} m careful")
@@ -602,7 +723,7 @@ def picture(trip, out, target, path):
     line = plt.Line2D
     handles = [Patch(fc="#fff6dc", ec="#c2c2c2", label="Sunlight at departure"), Patch(color="#c9d6e2", label="Shadow"),
                Patch(color="#8f949b", label="Too steep"), Patch(color="#cf3f3b", alpha=0.7, label="Found too rocky"),
-               line([], [], color="#257de0", lw=2, label="To the target"), line([], [], color="#00b894", lw=2, label="Back"),
+               line([], [], color="#257de0", lw=2, label="To the target"), line([], [], color="#00b894", lw=2, label=f"Back, {out['back']} path" if out["back"] else "Back"),
                line([], [], color="#191919", marker="*", ls="", ms=10, label="Target"),
                line([], [], color="#cf3f3b", ls="--", label="30% budget")]
     fig.legend(handles=handles, loc="lower center", ncol=8, frameon=False, fontsize=8)
@@ -613,14 +734,15 @@ def picture(trip, out, target, path):
     print(f"  wrote {path}")
 
 
-def save(trip, out, target, path):
+def save(trip, out, target, path, quiet=False):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     rocky = [[int(r), int(c)] for r, c in np.argwhere(trip.router.level == BAD)]
     with open(path, "w") as f:
         json.dump(dict(out=out, target=int(target), seed=trip.seed, ground=trip.ground, share=trip.share,
                        columns=["hour", "x", "y", "battery", "sunlight", "headlights"], track=trip.track,
                        log=trip.log, too_rocky=rocky), f)
-    print(f"  wrote {path}")
+    if not quiet:
+        print(f"  wrote {path}")
 
 
 def inputs(kappa=1.0, rate="2023"):

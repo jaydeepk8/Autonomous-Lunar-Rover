@@ -4,6 +4,7 @@ sys.path.insert(0, "src/energy")
 sys.path.insert(0, "src/planning")
 
 import numpy as np
+from numba import njit
 from scipy import sparse
 from scipy.sparse.csgraph import dijkstra
 
@@ -16,7 +17,11 @@ PARAMS = {
     "avoid": dict(value=1.3, unit="-", tag="assumed", source="extra weight of slightly rocky squares, same as drive.py"),
     "near_bad": dict(value=3.0, unit="-", tag="derived",
                      source="unseen squares next to a too rocky one; 7 of 10 are too rocky as well on patchy ground"),
-    "through": dict(value=10.0, unit="-", tag="assumed", source="extra weight of too rocky squares when there is no other way to sunlight"),
+    "unseen": dict(value=1.1, unit="-", tag="assumed", source="extra weight of squares not seen yet, so known ground is preferred"),
+    "unseen_home": dict(value=1.3, unit="-", tag="derived",
+                        source="same on the way home; on 11 test trips new ground needed about 1.3 times more than expected"),
+    "through": dict(value=10.0, unit="-", tag="derived",
+                    source="too rocky squares on the way home; about 3 hits per 100 m there, 3 per km elsewhere"),
     "detour": dict(value=1.15, unit="-", tag="derived",
                    source="metres driven per metre planned on typical ground, test drives of 4.4"),
 }
@@ -27,13 +32,20 @@ def p(name):
     return PARAMS[name]["value"]
 
 
+@njit(cache=True)
+def add_up(order, pred, edge, total):
+    for v in order:
+        if pred[v] >= 0:
+            total[v] = total[pred[v]] + edge[v]
+
+
 class Router:
 
     def __init__(self, planner):
         self.pl, self.shape = planner, planner.shape
         self.level = np.full(self.shape, UNSEEN, dtype=np.uint8)
         self.closed = np.zeros(self.shape, dtype=bool)
-        self.maps = {}
+        self.maps, self.unseen = {}, p("unseen")
 
     def mark(self, cells, level):
         r, c = np.divmod(np.atleast_1d(cells), self.shape[1])
@@ -69,7 +81,7 @@ class Router:
         near = np.zeros(self.shape, dtype=bool)
         for dr, dc in STEPS:
             near |= shift(bad, dr, dc, False)
-        w = np.ones(self.shape)
+        w = np.where(self.level == UNSEEN, self.unseen, 1.0)
         w[self.level == CAREFUL] = p("avoid")
         w[near & (self.level == UNSEEN)] = p("near_bad")
         w[bad] = p("through")
@@ -88,6 +100,21 @@ class Router:
         while pred[path[-1]] != NO_PRED:
             path.append(int(pred[path[-1]]))
         return path
+
+    def true_cost(self, tree, energy, outward):
+        # battery along the chosen paths, the weights only pick them
+        dist, pred = tree
+        v = np.flatnonzero(np.isfinite(dist) & (pred >= 0))
+        a, b = (pred[v], v) if outward else (v, pred[v])
+        (r0, c0), (r1, c1) = np.divmod(a, self.shape[1]), np.divmod(b, self.shape[1])
+        step = np.zeros((3, 3), dtype=int)
+        for k, (dr, dc) in enumerate(STEPS):
+            step[dr + 1, dc + 1] = k
+        edge = np.zeros(dist.size)
+        edge[v] = energy[step[r1 - r0 + 1, c1 - c0 + 1], r0, c0] + 1e-9
+        total = np.where(np.isfinite(dist), 0.0, np.inf)
+        add_up(v[np.argsort(dist[v], kind="stable")], pred.astype(np.int64), edge, total)
+        return total
 
     def trees(self, start, target, hour, through=False):
         energy = self.energy(hour)
@@ -108,7 +135,8 @@ class Router:
         energy, charge, out, there, home = self.trees(start, target, hour)
         d = p("detour")
         if charge.size and np.isfinite(home[0][target]):
-            first, then = out[0][charge] * d, (there[0][charge] + home[0][target]) * d
+            first = self.true_cost(out, energy, True)[charge] * d
+            then = (self.true_cost(there, energy, False)[charge] + self.true_cost(home, energy, False)[target]) * d
             level, enough = (full, full) if fill is None else fill(charge, battery - first)
             fills = np.broadcast_to(level, first.shape) >= enough
             useful = then <= enough - floor
@@ -136,6 +164,11 @@ class Router:
                 if cost <= battery - reserve:
                     return dict(action="home", path=path, back=cost)
         return dict(action="wait", path=None, back=None)
+
+    def reach(self, start, hour):
+        energy = self.energy(hour)
+        tree = dijkstra(self.graph(self.weights(energy), "fwd"), indices=int(start), return_predecessors=True)
+        return self.true_cost(tree, energy, True) * p("detour")
 
     def affordable(self, res, battery, reserve):
         if res["action"] == "home" and res["back"] > battery - reserve:

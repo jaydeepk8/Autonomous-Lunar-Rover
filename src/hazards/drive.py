@@ -63,6 +63,7 @@ class Drive:
         self.map, self.verdict = RockMap(self.eyes), None
         self.outside = g["hazard"] == gr.OUTSIDE
         self.felt = np.zeros(self.outside.shape, dtype=bool)
+        self.sure = np.zeros(self.outside.shape, dtype=bool)
         self.cost = self.costs(np.s_[:, :])
 
         ro = g["rocks"]
@@ -77,11 +78,12 @@ class Drive:
         rows, cols = (np.arange(n)[w] for n, w in zip(self.outside.shape, window))
         rough = self.map.at_cells(rows[:, None], cols[None, :])
         known = np.where(self.felt[window], BLOCKED, self.eyes.known[window])
-        out = np.where(known == CLEAR, 1.0, p("no_height"))
+        sure = self.sure[window]
+        out = np.where((known == CLEAR) | sure, 1.0, p("no_height"))
         out += self.caution * convolve((known == CAUTION).astype(np.int32), self.body, mode="constant")
         doubt = np.where(known == BLOCKED, 0.0, self.eyes.risk[window])
         if doubt.any():
-            out += maximum_filter(doubt, footprint=self.near, mode="constant") * p("hit_cost") / (2 * self.reach)
+            out += maximum_filter(doubt, footprint=self.near, mode="constant") * ~sure * p("hit_cost") / (2 * self.reach)
         out *= np.array(p("rough_cost"))[rough]
         if (known == BLOCKED).any():
             out[distance_transform_edt(known != BLOCKED) * self.res <= self.reach] = np.inf
@@ -114,7 +116,7 @@ class Drive:
         s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(path, axis=0).T))] * self.res
         if self.driven + s[-1] > p("too_long") * self.first + p("slack"):
             return "too long"
-        bad = level == TOO_ROCKY
+        bad = (level == TOO_ROCKY) & ~self.sure[path[:, 0], path[:, 1]]
         if bad[0]:
             out = np.flatnonzero(~bad)
             if len(out) and s[out[0]] <= p("way_out"):
