@@ -3,6 +3,7 @@ sys.path.insert(0, "src/illumination")
 sys.path.insert(0, "src/energy")
 sys.path.insert(0, "src/planning")
 
+import heapq
 import numpy as np
 from numba import njit
 from scipy import sparse
@@ -22,6 +23,11 @@ PARAMS = {
                         source="same on the way home; on 11 test trips new ground needed about 1.3 times more than expected"),
     "through": dict(value=10.0, unit="-", tag="derived",
                     source="too rocky squares on the way home; about 3 hits per 100 m there, 3 per km elsewhere"),
+    "stay_h": dict(value=6, unit="h", tag="assumed", sweep=(0, 12),
+                   source="sunlight counts as home if it stays this long after arrival: a fault (5 h) or a charge"),
+    "road": dict(value=100.0, unit="Wh/h", tag="assumed", sweep=(0, 300),
+                 source="price of an hour of driving on top of the battery, every km brings hits even in sunlight"),
+    "horizon": dict(value=60, unit="h", tag="assumed", source="hours of sunlight looked ahead"),
     "detour": dict(value=1.15, unit="-", tag="derived",
                    source="metres driven per metre planned on typical ground, test drives of 4.4"),
 }
@@ -68,6 +74,9 @@ class Router:
             self.maps = {hour: (fast, slow, lights, lit, pl.terr["passable"] & (P_sun >= charge_power()))}
         return self.maps[hour]
 
+    def homes(self, hour):
+        return np.flatnonzero(self.costs(hour)[4] & (self.level != BAD))
+
     def energy(self, hour):
         fast, slow = self.costs(hour)[:2]
         careful = self.level == CAREFUL
@@ -76,7 +85,7 @@ class Router:
             out[k] = np.where(careful | shift(careful, dr, dc, False), slow[k], fast[k])
         return out
 
-    def weights(self, energy, through=False):
+    def ground(self):
         bad = self.level == BAD
         near = np.zeros(self.shape, dtype=bool)
         for dr, dc in STEPS:
@@ -85,6 +94,10 @@ class Router:
         w[self.level == CAREFUL] = p("avoid")
         w[near & (self.level == UNSEEN)] = p("near_bad")
         w[bad] = p("through")
+        return w, bad
+
+    def weights(self, energy, through=False):
+        w, bad = self.ground()
         shut = np.zeros_like(bad) if through else bad
         return np.stack([np.where(shift(shut, dr, dc, True), np.inf, energy[k] * shift(w, dr, dc, 1.0))
                          for k, (dr, dc) in enumerate(STEPS)])
@@ -120,11 +133,12 @@ class Router:
         energy = self.energy(hour)
         weights = self.weights(energy, through)
         charge = np.flatnonzero(self.costs(hour)[4] & (self.level != BAD))
+        homes = self.homes(hour)
         fwd, bwd = self.graph(weights, "fwd"), self.graph(weights, "bwd")
         none = np.full(weights[0].size, np.inf), np.full(weights[0].size, NO_PRED)
         out = dijkstra(fwd, indices=int(start), return_predecessors=True)
         to_target = dijkstra(bwd, indices=int(target), return_predecessors=True)
-        home = dijkstra(bwd, indices=charge, min_only=True, return_predecessors=True)[:2] if charge.size else none
+        home = dijkstra(bwd, indices=homes, min_only=True, return_predecessors=True)[:2] if homes.size else none
         return energy, charge, out, to_target, home
 
     def plan(self, start, target, hour, battery, full, reserve, fill=None):
@@ -155,9 +169,10 @@ class Router:
         return self.affordable(res, battery, reserve)
 
     def way_home(self, start, hour, battery, reserve, through=False):
-        energy, charge, out, _, _ = self.trees(start, start, hour, through)
-        if charge.size:
-            c = charge[np.argmin(out[0][charge])]
+        energy, _, out, _, _ = self.trees(start, start, hour, through)
+        places = self.homes(hour)
+        if places.size:
+            c = places[np.argmin(out[0][places])]
             if np.isfinite(out[0][c]):
                 path = self.follow(out[1], c)[::-1]
                 cost = path_cost(path, energy, self.shape) * p("detour")
@@ -178,7 +193,7 @@ class Router:
     def new_route(self, start, target, hour, battery, floor):
         energy = self.energy(hour)
         weights = self.weights(energy)
-        charge = np.flatnonzero(self.costs(hour)[4] & (self.level != BAD))
+        charge = self.homes(hour)
         out, out_pred = dijkstra(self.graph(weights, "fwd"), indices=int(start), return_predecessors=True)
         if charge.size:
             home, home_pred, _ = dijkstra(self.graph(weights, "bwd"), indices=charge, min_only=True,
@@ -204,6 +219,191 @@ class Router:
         if res["spare"] < 0:
             return dict(res, reason="not enough battery")
         return dict(res, action="go", path=there)
+
+
+@njit(cache=True)
+def sweep(start, t, most, lit, dark, sunny, careful, weight, shut, hours, road, steps, shape):
+    n = weight.size
+    label, energy = np.full(n, np.inf), np.full(n, np.inf)
+    clock, pred, done = np.full(n, np.inf), np.full(n, -1), np.zeros(n, dtype=np.bool_)
+    label[start], energy[start], clock[start] = 0.0, 0.0, t
+    heap = [(0.0, start)]
+    while heap:
+        _, a = heapq.heappop(heap)
+        if done[a]:
+            continue
+        done[a] = True
+        r, c = a // shape[1], a % shape[1]
+        sun = lit[min(int(clock[a] + 0.5), lit.shape[0] - 1), a]
+        for k in range(len(steps)):
+            i, j = r + steps[k, 0], c + steps[k, 1]
+            if i < 0 or j < 0 or i >= shape[0] or j >= shape[1]:
+                continue
+            b = i * shape[1] + j
+            if done[b] or shut[b]:
+                continue
+            slow = 1 if careful[a] or careful[b] else 0
+            e = sunny[slow, k, a] if sun else dark[slow, k, a]
+            if not energy[a] + e <= most:
+                continue
+            new = label[a] + (e + road * hours[slow, k]) * weight[b] + 1e-9
+            if new < label[b]:
+                label[b], energy[b] = new, energy[a] + e
+                clock[b], pred[b] = clock[a] + hours[slow, k], a
+                heapq.heappush(heap, (new, b))
+    return label, energy, clock, pred
+
+
+class LiveRouter(Router):
+    # plans with the sunlight at the time a square is reached
+
+    def __init__(self, planner, light):
+        super().__init__(planner)
+        self.light, self.rows = light, {}
+        if not hasattr(planner, "dark_costs"):
+            planner.dark_costs = self.priced(0.0, 90.0)
+        self.dark, self.sunny, self.sunny_at = planner.dark_costs, None, None
+        size = [np.hypot(dr, dc) * abs(planner.terr["xs"][1] - planner.terr["xs"][0]) for dr, dc in STEPS]
+        fast = np.array(size) * p("detour") / loads.p("v_drive") / 3600.0
+        self.hours = np.stack([fast, fast / p("slow")])
+
+    def priced(self, hour, horizon):
+        pl, keep = self.pl, loads.PARAMS["v_drive"]["value"]
+        H, out = np.broadcast_to(np.float32(horizon), pl.H.shape), []
+        try:
+            for v in (keep, keep * p("slow")):
+                loads.PARAMS["v_drive"]["value"] = v
+                out.append(edge_costs(pl.terr, H, hour, pl.kappa, pl.q, rate=pl.rate, lights_always=pl.lights_always)[0])
+        finally:
+            loads.PARAMS["v_drive"]["value"] = keep
+        return np.stack(out).reshape(2, len(STEPS), -1)
+
+    def prices(self, t):
+        if self.sunny_at is None or abs(t - self.sunny_at) > 12.0:
+            self.sunny, self.sunny_at = self.priced(t, -90.0), t
+        return self.dark, self.sunny
+
+    def table(self, t, n):
+        first = int(t)
+        for h in range(first, first + n):
+            if h not in self.rows:
+                self.rows[h] = self.light(float(h))
+        return first, np.stack([self.rows[h] for h in range(first, first + n)])
+
+    def sun_at(self, cell, t, stay):
+        first, lit = self.table(t, int(stay) + 2)
+        row = int(t - first + 0.5)
+        return bool(lit[row:row + int(stay) + 1, cell].all())
+
+    def look(self, start, t, most=np.inf, through=False):
+        (w, bad), (dark, sunny) = self.ground(), self.prices(t)
+        first, lit = self.table(t, p("horizon"))
+        shut = np.zeros_like(bad) if through else bad
+        label, energy, clock, pred = sweep(int(start), t - first, most / p("detour"), lit, dark, sunny,
+                                           (self.level == CAREFUL).ravel(), w.ravel(), shut.ravel(), self.hours,
+                                           p("road"), np.array(STEPS), self.shape)
+        return dict(label=label, cost=energy * p("detour"), clock=clock, pred=pred, lit=lit, first=first, bad=bad.ravel())
+
+    def sunlit(self, s, stay):
+        cells = np.flatnonzero(np.isfinite(s["label"]) & ~s["bad"])
+        row = np.minimum((s["clock"][cells] + 0.5).astype(int), len(s["lit"]) - 1)
+        ok = np.ones(cells.size, dtype=bool)
+        for h in range(int(stay) + 1):
+            ok &= s["lit"][np.minimum(row + h, len(s["lit"]) - 1), cells]
+        return cells[ok]
+
+    def back(self, s, last):
+        path = [int(last)]
+        while s["pred"][path[-1]] >= 0:
+            path.append(int(s["pred"][path[-1]]))
+        return path[::-1]
+
+    def along(self, path, t):
+        dark, sunny = self.prices(t)
+        first, lit = self.table(t, p("horizon"))
+        clock, out = t - first, []
+        for a, b in zip(path[:-1], path[1:]):
+            k = STEPS.index((b // self.shape[1] - a // self.shape[1], b % self.shape[1] - a % self.shape[1]))
+            slow = int(CAREFUL in (self.level.flat[a], self.level.flat[b]))
+            out.append((sunny if lit[min(int(clock + 0.5), len(lit) - 1), a] else dark)[slow, k, a])
+            clock += self.hours[slow, k]
+        return out
+
+    def way_home(self, start, hour, battery, reserve, through=False):
+        s = self.look(start, hour, battery - reserve, through)
+        for stay in (p("stay_h"), 1):
+            cells = self.sunlit(s, stay)
+            if cells.size:
+                c = cells[s["label"][cells].argmin()]
+                return dict(action="home", path=self.back(s, c), back=float(s["cost"][c]), stays=stay > 1)
+        return dict(action="wait", path=None, back=None, stays=False)
+
+    def new_route(self, start, target, hour, battery, floor):
+        home = self.way_home(start, hour, battery, 0.0)
+        res = dict(home, spare=None, out=None, home=None, reason=None)
+        if self.level.flat[target] == BAD:
+            return dict(res, reason="target is too rocky")
+        s = self.look(start, hour)
+        if not np.isfinite(s["label"][target]):
+            return dict(res, reason="no way to the target")
+        self.there = self.look(target, s["first"] + s["clock"][target])
+        cells = self.sunlit(self.there, p("stay_h"))
+        if not cells.size:
+            return dict(res, reason="no way home from the target")
+        go = float(s["cost"][target])
+        ret = float(self.there["cost"][cells[self.there["label"][cells].argmin()]])
+        res.update(out=go, home=ret, spare=battery - floor - go - ret)
+        if res["spare"] < 0:
+            return dict(res, reason="not enough battery")
+        return dict(res, action="go", path=self.back(s, target))
+
+    def plan(self, start, target, hour, battery, full, reserve, fill=None):
+        floor = floor_Wh(full)
+        res = self.new_route(start, target, hour, battery, floor)
+        if res["action"] == "go" or res["home"] is None:
+            return self.affordable(res, battery, reserve)
+        s, there = self.look(start, hour, battery - reserve), self.there
+        cells = self.sunlit(s, 1)
+        first, then = s["cost"][cells], there["cost"][cells] + res["home"]
+        pick = np.argsort(first + then)[:4000]
+        cells, first, then = cells[pick], first[pick], then[pick]
+        if cells.size:
+            level, enough = (full, full) if fill is None else fill(cells, battery - first, s["clock"][cells] + s["first"] - hour)
+            fills, useful = np.broadcast_to(level, first.shape) >= enough, then <= enough - floor
+            if not useful.any() and battery < enough:
+                # the way back was priced in reverse, so the best few are checked again
+                for i in np.argsort(then)[:12]:
+                    at = s["first"] + s["clock"][cells[i]]
+                    if self.new_route(int(cells[i]), target, at, enough, floor)["action"] == "go":
+                        useful[i] = True
+                        break
+            near = useful & (first <= battery - floor)
+            if near.any() or (useful.any() and battery < enough):
+                drive = p("road") * (s["clock"][cells] + s["first"] - hour)
+                onward = p("road") * (there["clock"][cells] - there["clock"][target])
+                if (near & fills).any():
+                    score = np.where(near & fills, first + then + drive + onward, np.inf)
+                elif fills.any() and battery < enough:
+                    score = np.where(fills, first + drive, np.inf)
+                else:
+                    score = first - level + drive
+                c = cells[np.argmin(score)]
+                return dict(res, action="charge", path=self.back(s, c), reason="charge on the way", out=float(s["cost"][c]))
+        return self.affordable(res, battery, reserve)
+
+    def nap(self, start, hour, free, sleep_W):
+        best = None
+        for wait in (0, 2, 4, 7, 10, 14, 19, 25, 32, 40, 50, 60, 75, 90):
+            left = free - wait * sleep_W
+            if left <= 0 or (best and wait * sleep_W >= best[1]):
+                break
+            s = self.look(start, hour + wait, left)
+            cells = self.sunlit(s, p("stay_h"))
+            if cells.size:
+                total = float(s["cost"][cells].min()) + wait * sleep_W
+                if best is None or total < best[1]:
+                    best = float(wait), total
+        return best
 
 
 def floor_Wh(full):

@@ -18,7 +18,7 @@ from eyes import light, phase_angle
 from loads import drive_power, p as load_p
 from planner import Planner, budget_Wh, charge_power, outbound_path
 from rocky import TOO_ROCKY, p as rocky_p
-from route import BAD, EASY, Router
+from route import BAD, EASY, LiveRouter
 from sight import Sight
 
 PARAMS = {
@@ -34,6 +34,9 @@ PARAMS = {
     "old_near": dict(value=10.0, unit="m", tag="assumed", source="the rover counts as on the old path when this close"),
     "back_most": dict(value=80.0, unit="m", tag="assumed", source="never backs out further than this"),
     "charge_to": dict(value=0.995, unit="-", tag="assumed", source="share of the battery at which it drives on"),
+    "sleep_first": dict(value=1.0, unit="-", tag="assumed",
+                        source="sleeps until the Sun comes closer if that needs less than this share of the drive now"),
+    "nap_from": dict(value=500.0, unit="Wh", tag="assumed", source="shorter ways home are driven at once"),
     "charges_max": dict(value=3, unit="-", tag="assumed", source="then the target is given up"),
     "tries_max": dict(value=8, unit="-", tag="assumed", source="new routes without getting closer_m closer, then the target is given up"),
     "closer_m": dict(value=200.0, unit="m", tag="assumed", source="see tries_max"),
@@ -103,7 +106,7 @@ class Trip:
 
     def __init__(self, world, planner, ground="patchy", share=0.3, seed=1, base_fn=None, sight=None,
                  careful=True, lamps=True, battery=None, faults=True, record=False, blind=False):
-        self.w, self.pl, self.router = world, planner, Router(planner)
+        self.w, self.pl, self.router = world, planner, LiveRouter(planner, self.light)
         self.ground, self.share, self.seed, self.base_fn = ground, share, seed, base_fn
         self.sight, self.careful, self.lamps = sight or Sight(), careful, lamps
         self.rng = np.random.default_rng([seed, 77])
@@ -161,11 +164,19 @@ class Trip:
             out[i] = w.peak * f * np.maximum(np.cos(np.radians(e)), 0.0)
         return out
 
-    def fill(self, cells, battery):
+    def light(self, t):
+        cells = np.arange(self.w.shape[0] * self.w.shape[1])
+        return (self.power_ahead(cells, [t - self.st.t])[0] >= charge_power()) & self.pl.terr["passable"].ravel()
+
+    def stays_lit(self, idx):
+        return self.router.sun_at(idx, self.hour(), rt.p("stay_h"))
+
+    def fill(self, cells, battery, arrive=0.0):
         # battery reached before the shadow comes, and the level that counts as charged
         w, step = self.w, 1.0
-        P = self.power_ahead(cells, np.arange(0.0, 48.0, step))
-        stays = np.logical_and.accumulate(P >= charge_power(), axis=0)
+        hours = np.arange(0.0, 60.0, step)
+        P, there = self.power_ahead(cells, hours), hours[:, None] >= np.atleast_1d(arrive)
+        stays = np.logical_and.accumulate((P >= charge_power()) | ~there, axis=0) & there
         gain = (stays * (P - w.idle(True)) * w.eta * step).sum(axis=0)
         return np.minimum(battery + gain, w.cap), p("charge_to") * w.cap
 
@@ -176,18 +187,8 @@ class Trip:
         return float(hours[lit[0]]) if len(lit) else None
 
     def sun_near(self, here):
-        # sleep first, then drive to a place that has sunlight by then
-        free = self.st.soc - self.reserve
-        cost = self.router.reach(here, self.hour())
-        cells = np.flatnonzero(cost <= free)
-        hours = np.arange(0.5, max(free, 0.0) / load_p("P_hibernate"), 0.5)
-        if not len(cells) or not len(hours):
-            return None
-        total = hours[:, None] * load_p("P_hibernate") + cost[cells]
-        ok = (total <= free) & (self.power_ahead(cells, hours) >= charge_power())
-        if not ok.any():
-            return None
-        return float(hours[np.unravel_index(np.where(ok, total, np.inf).argmin(), ok.shape)[0]])
+        got = self.router.nap(here, self.hour(), self.st.soc - self.reserve, load_p("P_hibernate"))
+        return got if got and got[0] > 0 else None
 
     def say(self, event, **more):
         st = self.st
@@ -239,7 +240,7 @@ class Trip:
             self.recent = []
             return "too many hits"
         idx = leg.square(leg.pos)
-        if self.aim == "sun" and self.w.charging(idx, st.t):
+        if self.aim == "sun" and self.w.charging(idx, st.t) and (self.passing or self.stays_lit(idx)):
             return "sunlight"
         if self.creeping:
             return None
@@ -253,8 +254,7 @@ class Trip:
         return None
 
     def ahead(self, path, factor=None):
-        E = self.router.energy(self.hour())
-        steps = [rt.path_cost(path[i:i + 2], E, self.w.shape) for i in range(len(path) - 1)]
+        steps = self.router.along(path, self.hour())
         return np.r_[np.cumsum(steps[::-1])[::-1], 0.0] * (factor or rt.p("detour"))
 
     def turn_cost(self, leg, path):
@@ -275,8 +275,9 @@ class Trip:
     def hour(self):
         return float(self.w.plan_time(self.st.t))
 
-    def drive_to(self, path, aim, left, limit, points=None):
+    def drive_to(self, path, aim, left, limit, points=None, passing=False):
         self.path, self.aim, self.left, self.limit = path, aim, left, limit
+        self.passing = passing
         points = points or [self.centre(v) for v in path]
         self.last_square, self.planned_at = path[0], self.st.t
         i = 0
@@ -446,17 +447,19 @@ class Trip:
             r = self.router.way_home(here, self.hour(), st.soc, self.reserve)
             if r["path"] and r["back"] < w.idle(False) * w.T_rec:
                 self.say("fault, drives to sunlight")
-                if self.to_sun(r["path"]) == "battery empty":
+                if self.to_sun(r["path"], stays=r["stays"]) == "battery empty":
                     return False
                 return self.rest(w.T_rec, False)
         self.say("fault, waits here")
         return self.rest(w.T_rec, False)
 
-    def to_sun(self, path, aim="sun", left=None, points=None):
+    def to_sun(self, path, aim="sun", left=None, points=None, stays=True):
         left = self.ahead(path) if left is None else left
-        end = self.drive_to(path, aim, left, self.reserve, points) if len(path) > 1 else "sunlight"
-        end = "sunlight" if end == "arrived" else end
-        self.say("in sunlight" if end == "sunlight" else end)
+        end = self.drive_to(path, aim, left, self.reserve, points, not stays) if len(path) > 1 else "sunlight"
+        if end == "arrived":
+            end = "sunlight" if self.w.charging(self.square(*self.where), self.st.t) else "sunlight is gone"
+        if not (self.creeping and end == "sunlight is gone"):
+            self.say("in sunlight" if end == "sunlight" else end)
         return end
 
     def back_on_track(self):
@@ -477,17 +480,22 @@ class Trip:
             self.say("sleeps until the Sun comes", hours=round(hours, 1))
             self.st.waits += 1
             return "rested" if self.rest(max(hours, 0.5), True) else "battery empty"
-        hours = self.sun_near(here) if self.lamps else None
-        if hours is not None:
-            self.say("sleeps, then drives to sunlight", hours=round(hours, 1))
+        nap = self.sun_near(here) if self.lamps else None
+        if nap:
+            self.say("sleeps, then drives to sunlight", hours=round(nap[0], 1))
             self.st.waits += 1
-            return "rested" if self.rest(hours, True) else "battery empty"
+            return "rested" if self.rest(nap[0], True) else "battery empty"
         r = self.router.way_home(here, self.hour(), self.st.soc, self.reserve, through=True)
         if r["path"] is None and self.lamps:
-            last = self.router.way_home(here, self.hour(), math.inf, 0.0)
-            if last["path"] and last["back"] <= p("last_try") * (self.st.soc - self.reserve):
-                self.say("tries for sunlight with the last battery", squares=len(last["path"]))
-                return self.to_sun(last["path"], left=np.zeros(len(last["path"])))
+            for through in (False, True):
+                last = self.router.way_home(here, self.hour(), math.inf, 0.0, through)
+                if last["path"] and last["back"] <= p("last_try") * (self.st.soc - self.reserve):
+                    self.say("tries for sunlight with the last battery" + (" over rocky ground" if through else ""),
+                             squares=len(last["path"]))
+                    self.creeping = through
+                    end = self.to_sun(last["path"], left=np.zeros(len(last["path"])), stays=last["stays"])
+                    self.creeping = False
+                    return end
         if r["path"] is None:
             self.say("sleeps and waits for the Sun")
             self.st.waits += 1
@@ -529,7 +537,7 @@ class Trip:
             path.append(v)
             points.append(tuple(xy[(a + b) // 2]))
             metres.append(np.hypot(*np.diff(xy[max(a - 1, 0):b], axis=0).T).sum())
-            if self.w.charging(v, self.st.t):
+            if self.router.sun_at(v, self.hour() + sum(metres) / load_p("v_drive") / 3600.0, rt.p("stay_h")):
                 break
         else:
             return None
@@ -543,6 +551,12 @@ class Trip:
         old = old if old and old["back"] <= spare else None
         if new["path"] is None and old is None:
             return self.last_way()
+        best = min(v["back"] for v in (new, old) if v and v["path"])
+        nap = self.sun_near(here) if best > p("nap_from") else None
+        if nap and nap[1] <= p("sleep_first") * best:
+            self.say("sleeps, then drives to sunlight", hours=round(nap[0], 1))
+            self.st.waits += 1
+            return "rested" if self.rest(nap[0], True) else "battery empty"
         use_old = old and (new["path"] is None or old["back"] <= p("old_path") * new["back"])
         cost = {k: round(float(v["back"])) for k, v in (("old", old), ("new", new)) if v and v["path"]}
         self.back = self.back or ("old" if use_old else "new")
@@ -555,7 +569,7 @@ class Trip:
                  squares=len((old if use_old else new)["path"]), **cost)
         if use_old:
             return self.to_sun(old["path"], left=old["left"], points=old["points"])
-        return self.to_sun(new["path"])
+        return self.to_sun(new["path"], stays=new["stays"])
 
     def cross(self, path, n):
         self.say("crosses rocky ground, the way around is too long", squares=n)
@@ -569,7 +583,10 @@ class Trip:
         here = self.square(*self.where)
         if self.want is None:
             if w.charging(here, st.t):
-                return "home"
+                if self.stays_lit(here):
+                    return "home"
+                if not self.lamps or not self.router.way_home(here, self.hour(), st.soc, self.reserve)["stays"]:
+                    return "home"
             if not self.lamps:
                 return self.last_way()
             return self.go_home(here)
@@ -612,9 +629,11 @@ class Trip:
         self.where, self.want, self.why = self.centre(start), int(target), None
         self.best = math.inf
         self.say("depart")
-        result = None
+        result, idle = None, 0
         while result is None:
+            was = st.t, self.driven
             end = self.step()
+            idle = idle + 1 if (st.t, self.driven) == was else 0
             if end == "home":
                 result = "done" if self.reached else "home without the target"
             elif end == "fault":
@@ -627,6 +646,10 @@ class Trip:
                 st.reroutes += 1
                 if self.want is not None and self.tries > p("tries_max"):
                     self.give_up("too many new routes")
+            if idle >= 4 and end != "home":
+                idle = 0
+                self.say("nothing changed, waits")
+                end = "rested" if self.rest(1.0, True) else "battery empty"
             if end == "battery empty":
                 result = "lost"
             elif result is None and st.t - t0 > p("max_h"):
@@ -648,6 +671,13 @@ def pick_target(planner, hour, seed=0, share=0.6):
     cost = planner.round_trip(dep)[ok]
     t = int(ok[np.argsort(cost)[min(int(share * ok.size), ok.size - 1)]])
     return outbound_path(dep, t)[0], t
+
+
+def safe_to_start(world, planner, start, target, hour):
+    # to the target and back to sunlight that lasts, within the budget
+    trip = Trip(world, planner, faults=False)
+    trip.st.t = hour
+    return trip.router.new_route(int(start), int(target), hour, world.cap, world.cap - budget_Wh())["action"] == "go"
 
 
 def easy_start(world, start, seed, share):
@@ -769,6 +799,8 @@ def main():
     if got is None:
         sys.exit("no shadow target within budget at this hour, try another --hour")
     start, target = got
+    if not safe_to_start(world, planner, start, target, a.hour):
+        sys.exit("not safe to start: no way back to lasting sunlight within budget, try another --hour or --far")
     trip = Trip(world, planner, share=a.share, seed=easy_start(world, start, a.seed, a.share), base_fn=base_fn,
                 faults=not a.no_faults, record=True)
     print(f"\nTRIP, t = {a.hour:.0f} h, {a.share:.0%} of the ground rocky, budget {budget_Wh():.0f} Wh\n")

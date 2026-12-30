@@ -13,7 +13,7 @@ import route as rt
 import trip as tr
 from planner import budget_Wh, outbound_path
 from sight import Sight
-from trip import Trip, easy_start
+from trip import Trip, easy_start, safe_to_start
 
 SEED = 44
 MONTH = 708.7      # h
@@ -30,8 +30,8 @@ def init_worker():
     _W["sight"] = Sight()
 
 
-def pick(planner, i):
-    rng = np.random.default_rng([SEED, i])
+def pick(world, planner, i):
+    rng, refused = np.random.default_rng([SEED, i]), 0
     while True:
         hour = float(rng.uniform(0.0, MONTH))
         dep = planner.departure(hour)
@@ -39,7 +39,10 @@ def pick(planner, i):
                             & (planner.round_trip(dep) * rt.p("detour") <= budget_Wh()))
         if ok.size:
             target = int(rng.choice(ok))
-            return hour, outbound_path(dep, target)[0], target
+            start = outbound_path(dep, target)[0]
+            if safe_to_start(world, planner, start, target, hour):
+                return hour, start, target, refused
+            refused += 1
 
 
 def one(i):
@@ -49,9 +52,9 @@ def one(i):
     share = SHARES[i % len(SHARES)]
     row = dict(i=i, share=share)
     try:
-        hour, start, target = pick(planner, i)
+        hour, start, target, refused = pick(world, planner, i)
         seed = easy_start(world, start, i + 1, share)
-        row.update(hour=round(hour, 2), start=int(start), target=target, seed=seed)
+        row.update(refused=refused, hour=round(hour, 2), start=int(start), target=target, seed=seed)
         for name in ROVERS:
             keep = name == "sees" and i < KEEP
             t = Trip(world, planner, "patchy", share, seed, _W["base"], _W["sight"], blind=name == "blind", record=keep)
@@ -67,10 +70,11 @@ def one(i):
 def replay(i):
     init_worker()
     share = SHARES[i % len(SHARES)]
-    hour, start, target = pick(_W["planner"], i)
+    hour, start, target, refused = pick(_W["world"], _W["planner"], i)
     t = Trip(_W["world"], _W["planner"], "patchy", share, easy_start(_W["world"], start, i + 1, share), _W["base"],
              _W["sight"], record=True)
-    print(f"\nTRIP {i}, t = {hour:.0f} h, {share:.0%} of the ground rocky\n")
+    print(f"\nTRIP {i}, t = {hour:.0f} h, {share:.0%} of the ground rocky"
+          + (f", {refused} unsafe starts refused before it" if refused else "") + "\n")
     out = t.fly(target, start, hour)
     tr.show(t, out)
     tr.picture(t, out, target, f"figures/drive_{i:02d}.png")
@@ -86,7 +90,7 @@ def load():
                     r = json.loads(s)
                 except ValueError:
                     continue
-                if "error" not in r:
+                if "error" not in r and "refused" in r:
                     rows[r["i"]] = r
     return rows
 
@@ -113,7 +117,7 @@ def text(m, digits=1, unit=""):
 
 
 def summary(rows):
-    n, out = len(rows), dict(trips=len(rows), seed=SEED)
+    n, out = len(rows), dict(trips=len(rows), seed=SEED, refused=sum(r["refused"] for r in rows))
     km = {k: column(rows, k, "driven") / 1000.0 for k in ROVERS}
     hits = {k: column(rows, k, "hits") for k in ROVERS}
     for k in ROVERS:
@@ -161,7 +165,8 @@ def summary(rows):
 
 def show(o):
     s, b = (o[k] for k in ROVERS)
-    print(f"\nTEST DRIVES, {o['trips']} trips, each flown by both rovers\n")
+    print(f"\nTEST DRIVES, {o['trips']} trips, each flown by both rovers")
+    print(f"  {o['refused']} more were refused before departure, no safe way back to lasting sunlight\n")
     print(f"  {'':<28s}{'our rover':>24s}{'blind rover':>24s}")
 
     def line(name, x, y):

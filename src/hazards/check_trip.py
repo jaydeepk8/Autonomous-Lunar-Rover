@@ -137,6 +137,58 @@ def rules():
     print(f"  rocks hit a second time: {twice} of {sum(len(t.felt) for t in FLOWN)}   {verdict('rocks hit twice', twice == 0)}")
 
 
+def homes(W, planner, make, n=60):
+    rng, good, nearest, seen = np.random.default_rng(6), 0, 0, 0
+    while seen < n:
+        hour = float(rng.integers(0, 640))
+        home = planner.view_at(hour)["home"].ravel()
+        cells = np.flatnonzero(np.isfinite(home) & (home > 150.0) & (home < 900.0))
+        if cells.size == 0:
+            continue
+        t = make()
+        t.st.t, cell, lit = hour, int(rng.choice(cells)), []
+        for router in (t.router, tr.rt.Router(planner)):
+            path = router.way_home(cell, t.hour(), W.cap, t.reserve)["path"]
+            if path is None:
+                break
+            metres = sum(math.dist(t.centre(a), t.centre(b)) for a, b in zip(path[:-1], path[1:]))
+            arrive = hour + 1.15 * metres / load_p("v_drive") / 3600.0
+            lit.append(W.charging(path[-1], arrive) and W.charging(path[-1], arrive + 2.0))
+        if len(lit) == 2:
+            seen += 1
+            good += lit[0]
+            nearest += lit[1]
+    print(f"  sunlight still there on arrival: {good} of {n} chosen homes, {nearest} of {n} without looking ahead   "
+          f"{verdict('sunlight on arrival', good >= 0.9 * n and good > nearest)}")
+
+
+def always_ends(W, planner, make, n=25):
+    rng, cells, seen, stuck = np.random.default_rng(7), np.flatnonzero(planner.terr["passable"]), 0, 0
+    while seen < n:
+        hour = float(rng.uniform(0.0, 640.0))
+        t = make(ground="typical")
+        t.st.t = hour
+        P = t.power_ahead(cells, np.arange(0.0, 7.0)) >= tr.charge_power()
+        edge = cells[P[0] & ~P.all(axis=0)]
+        if not edge.size:
+            continue
+        cell, seen = int(rng.choice(edge)), seen + 1
+        say = t.say
+
+        def count(event, **more):
+            say(event, **more)
+            same = [e for e in t.log[-40:] if e["t"] == t.st.t and e["driven"] == t.log[-1]["driven"]]
+            if len(same) >= 40:
+                raise RuntimeError("no time passes")
+        t.say = count
+        t.reached = True
+        try:
+            t.fly(cell, cell, hour)
+        except RuntimeError:
+            stuck += 1
+    print(f"  sunlight about to end: {seen} trips, {stuck} never end   {verdict('trips always end', stuck == 0)}")
+
+
 def giving_up(W, planner, make, n=40):
     rng, wrong, seen, charged, full = np.random.default_rng(5), 0, 0, 0, W.cap
     floor = tr.rt.floor_Wh(full)
@@ -319,6 +371,15 @@ def main(world=None, planner=None, base_fn=None):
     line("closed in by rocky ground", t, out, in_order(t, "creeps to sunlight over rocky ground", "in sunlight")
          and out["result"] == "home without the target")
 
+    t = trip(ground="typical", battery=0.2 * W.cap + 0.6 * planner.view_at(hour)["home"].flat[cell])
+    r, c = divmod(cell, W.shape[1])
+    t.router.level[max(r - 1, 0):r + 2, max(c - 1, 0):c + 2] = tr.BAD
+    t.router.level[r, c] = 0
+    t.sun_comes = t.sun_near = lambda idx: None
+    out = t.fly(cell, cell, hour)
+    line("closed in, battery nearly empty", t, out,
+         in_order(t, "tries for sunlight with the last battery over rocky ground", "in sunlight"))
+
     t = trip(ground="typical")
     x, y = t.centre(start)
     g = gr.build(np.array([[x, y], [x + 40.0, y]]), "typical", 1.0, seed, base_fn, 0.3)
@@ -331,6 +392,8 @@ def main(world=None, planner=None, base_fn=None):
     print(f"\n  energy in shadow: battery {got:.1f} Wh, formula {want:.1f} Wh   "
           f"{verdict('energy', want > 50 and abs(got / want - 1) < 0.02)}")
     rules()
+    always_ends(W, planner, trip)
+    homes(W, planner, trip)
     giving_up(W, planner, trip)
     charging_places(W, planner, trip)
     bad = [n for n, ok in RESULTS if not ok]
