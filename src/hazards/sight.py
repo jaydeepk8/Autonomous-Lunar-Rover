@@ -76,6 +76,10 @@ class Sight:
         low, high = (np.interp(luck, QUANTILES, e) for e in self.d["error_m"][light])
         return np.asarray(height) + np.where(np.asarray(height) < SPLIT, low, high)
 
+    def boxed(self, light, height):
+        low, high = self.d["boxed"][light]
+        return np.where(np.asarray(height) < TALL, low, high)
+
     def blocked_from(self):
         return self.d["blocked_from_m"]
 
@@ -99,7 +103,7 @@ def tidy(top, bottom, least=30.0):
 
 
 def build(d, check):
-    out = dict(notice={}, measure={}, error_m={}, blind={}, false_per_m2=dict(caution={}, blocked={}), cases={},
+    out = dict(notice={}, measure={}, error_m={}, boxed={}, blind={}, false_per_m2=dict(caution={}, blocked={}), cases={},
                blocked_from_m=float(np.mean(list(check["block_from_m"].values()))),
                rings=dict(edges_m=check["rings"]["edges_m"]), tested_range_m=RANGE)
     for light in LIGHTS:
@@ -108,6 +112,8 @@ def build(d, check):
         out["notice"][light] = fit(terms(x.ground_m, x.laser_m), y, (0, -1, 1)).round(5).tolist()
         got = x[x.level != MISSED]
         seen = got.stereo_m.notna()
+        tall = got.laser_m >= TALL
+        out["boxed"][light] = [round(float((m.box.sum() + 1) / (len(m) + 1)), 4) for m in (got[~tall], got[tall])]
         out["measure"][light] = fit(terms(got.ground_m, got.laser_m), seen.to_numpy(float), (0, -1, 0)).round(5).tolist()
         got = got[seen]
         err, high = (got.stereo_m - got.laser_m).to_numpy(), (got.laser_m >= SPLIT).to_numpy()
@@ -245,6 +251,8 @@ def main():
         say = lambda v: f"{v:.1f} m" if v else "never"
         soft, hard = (10 * s.false_marks(light, mid, k).mean() for k in ("caution", "blocked"))
         print(f"  {NAME[light]:<20s}{say(tall):>20s}{say(low):>21s}{s.blind(light, mid).mean():18.0%}{soft:15.2f}{hard:15.2f}")
+    print("\n  noticed tall rocks that also had a detector box: " + ", ".join(
+        f"{NAME[k].lower()} {table['boxed'][k][1]:.0%}" for k in LIGHTS))
     print(f"\n  blocked from {s.blocked_from() * 100:.1f} cm; tested from {RANGE[0]:.0f} to {RANGE[1]:.0f} m, "
           "nothing is promised beyond that")
     print(f"  wrote {TABLE}")

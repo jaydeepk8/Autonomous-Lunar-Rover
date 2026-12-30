@@ -18,7 +18,7 @@ PARAMS = {
 }
 
 # what the rover knows about a cell, from best to worst
-UNSEEN, NO_HEIGHT, CLEAR, CAUTION, UNKNOWN, BLOCKED = range(6)
+UNSEEN, NO_HEIGHT, CLEAR, CAUTION, UNKNOWN, SUSPECT, BLOCKED = range(7)
 
 LIMITATIONS = [
     "Nothing is seen beyond 8 m or nearer than 2 m, because the 4.2 photos were tested in that range only.",
@@ -102,7 +102,7 @@ class Eyes:
         self.fake = np.concatenate([np.zeros(n, dtype=int), fake["level"]])
         self.r, self.c = (g["y0"] - self.y) / self.res, (self.x - g["x0"]) / self.res
         # drawn once per rock and reused, a second look from the same spot shows nothing new
-        self.luck = rng.random((3, len(self.x)))
+        self.luck = rng.random((4, len(self.x)))
         self.level = np.zeros(len(self.x), dtype=np.int64)
         self.tree = cKDTree(np.stack([self.x, self.y], axis=1))
         k = int(round(p("patch") / self.res))
@@ -122,8 +122,9 @@ class Eyes:
                 part = np.s_[max(a - k, 0):a + k + 1, max(b - k, 0):b + k + 1]
                 self.top[part] = np.maximum(self.top[part], self.z[a, b] + ro["h"][i])
 
-        self.count = np.zeros((3, h, w), dtype=np.int16)
+        self.count = np.zeros((4, h, w), dtype=np.int16)
         self.ground = np.full(self.shape, UNSEEN, dtype=np.uint8)
+        self.no_height = 0.0
         self.known = np.where(g["known"], BLOCKED, UNSEEN).astype(np.uint8)
 
     def _false_rocks(self, rng):
@@ -131,7 +132,7 @@ class Eyes:
         h, w = self.shape
         out = dict(x=[], y=[], level=[])
         self.most = {}
-        for kind, level in (("caution", CAUTION), ("blocked", BLOCKED)):
+        for kind, level in (("caution", CAUTION), ("blocked", SUSPECT)):
             self.most[level] = max(max(v) for v in rate[kind].values())
             n = rng.poisson(self.most[level] * h * w * self.res ** 2)
             out["x"].append(g["x0"] + rng.random(n) * (w - 1) * self.res)
@@ -167,6 +168,7 @@ class Eyes:
                         np.full(len(rr), 0.8))
         rr, cc, away = rr[see], cc[see], away[see]
         high = self.blind_luck[rr, cc] >= self._mix(mix, lambda n: s.blind(n, away))
+        self.no_height = 1.0 - high.mean() if len(high) else 1.0
         self.ground[rr, cc] = np.maximum(self.ground[rr, cc], np.where(high, CLEAR, NO_HEIGHT))
 
         i = np.array(self.tree.query_ball_point([x, y], RANGE[1] + gr.p("rock_max") / 2), dtype=int)
@@ -182,7 +184,7 @@ class Eyes:
 
         ground = self.ground[window]
         now = np.where((ground == CLEAR) & self.steep[window], BLOCKED, ground)
-        for q, level in enumerate((CAUTION, UNKNOWN, BLOCKED)):
+        for q, level in enumerate((CAUTION, UNKNOWN, SUSPECT, BLOCKED)):
             now = np.where(self.count[q][window] > 0, np.maximum(now, level), now)
         now = np.where(self.g["known"][window], BLOCKED, now).astype(np.uint8)
         self.known[window] = now
@@ -194,15 +196,17 @@ class Eyes:
         see = self.luck[0, i] < self._mix(mix, lambda n: s.chance(n, away, h))
         measured = self.luck[1, i] < self._mix(mix, lambda n: s.measured(n, away, h))
         reads = self._mix(mix, lambda n: s.reading(n, h, self.luck[2, i]))
-        new = np.where(~measured, UNKNOWN, np.where(reads >= s.blocked_from(), BLOCKED, CAUTION))
-        for kind, level in (("caution", CAUTION), ("blocked", BLOCKED)):
+        boxed = self.luck[3, i] < self._mix(mix, lambda n: s.boxed(n, h))
+        high = np.where(boxed, BLOCKED, SUSPECT)
+        new = np.where(~measured, UNKNOWN, np.where(reads >= s.blocked_from(), high, CAUTION))
+        for kind, level in (("caution", CAUTION), ("blocked", SUSPECT)):
             m = fake == level
             share = self._mix(mix, lambda n: s.false_marks(n, away, kind)) / max(self.most[level], 1e-9)
             see = np.where(m, self.luck[0, i] < share, see)
             new = np.where(m, level, new)
         old = self.level[i]
         # a height replaces "unknown", but blocked never goes back to caution
-        better = see & ((old == 0) | ((old == UNKNOWN) & (new != UNKNOWN)) | ((old == CAUTION) & (new == BLOCKED)))
+        better = see & ((old == 0) | ((old == UNKNOWN) & (new != UNKNOWN)) | ((old != UNKNOWN) & (new >= SUSPECT) & (new > old)))
         i, old, new = i[better], old[better], new[better]
         reach = self.D[i] / 2 / self.res + 0.5
         m = old > 0

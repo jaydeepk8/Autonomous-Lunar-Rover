@@ -7,7 +7,7 @@ import numpy as np
 
 import ground as gr
 import eyes as ey
-from eyes import BLOCKED, CAUTION, CLEAR, NO_HEIGHT, UNSEEN, Eyes, light, p
+from eyes import BLOCKED, CAUTION, CLEAR, NO_HEIGHT, SUSPECT, UNSEEN, Eyes, light, p
 from sight import NAME, RANGE, Sight
 
 LIGHTS = {"sunlit": light(True, 0), "low_sun": light(True, 180), "headlights": light(False, lamps=True),
@@ -67,12 +67,12 @@ def rates(length=1200.0):
         for lo, hi in ((0, 9), (0, 0.05), (0.05, 0.15), (0.15, 9)):
             for near, far in ((2, 8), (2, 4), (4, 6), (6, 8)):
                 m = (h >= lo) & (h < hi) & (away >= near) & (away < far)
-                for got, want in ((level > 0, q), (level == BLOCKED, b)):
+                for got, want in ((level > 0, q), (level >= SUSPECT, b)):
                     sd = np.sqrt((want[m] * (1 - want[m])).sum())
                     if sd > 2:
                         worst = max(worst, abs(got[m].sum() - want[m].sum()) / sd)
         print(f"  {NAME[name]:<20s}{len(h):8d}{f'{(level > 0).mean():.1%} / {q.mean():.1%}':>20s}"
-              f"{f'{(level == BLOCKED).mean():.1%} / {b.mean():.1%}':>20s}{worst:9.1f}  "
+              f"{f'{(level >= SUSPECT).mean():.1%} / {b.mean():.1%}':>20s}{worst:9.1f}  "
               f"{verdict(NAME[name] + ': rocks as in the table', worst < 4)}")
 
     print("\nGROUND WITHOUT A HEIGHT AND FALSE ROCKS, against the same table")
@@ -153,11 +153,11 @@ def repeat():
         e.look(0.0, 0.0, 0.0, mix)
         for x in np.arange(0.0, 200.0):
             old = e.level > 0
-            blocked = e.level == BLOCKED
+            blocked = e.level >= SUSPECT
             t = time.perf_counter()
             e.look(x, 0.0, 0.0, mix)
             took.append(time.perf_counter() - t)
-            lost += (old & (e.level == 0)).sum() + (blocked & (e.level != BLOCKED)).sum()
+            lost += (old & (e.level == 0)).sum() + (blocked & (e.level < SUSPECT)).sum()
             was = e.known.copy()
             r, _ = e.look(x, 0.0, 0.0, mix)
             again += len(r)
@@ -195,13 +195,13 @@ def picture(path="figures/rover_eyes.png"):
         e = Eyes(g, 4)
         e.look(x, 0.0, look, mix)
         views.append((NAME[name], e.known))
-    colors = ["#ffffff", "#c9d6e2", "#eceff1", "#f2c230", "#f47230", "#3b3f45"]
+    colors = ["#ffffff", "#c9d6e2", "#eceff1", "#f2c230", "#f47230", "#8d6e97", "#3b3f45"]
     fig, axes = plt.subplots(1, 5, figsize=(12.6, 3.5), sharey=True)
     r0, c0 = gr.to_cell(g, x, 0.0)
     k, a = int(4.5 / res), np.radians(p("fov") / 2)
     for ax, (title, m) in zip(axes, views):
         part = m[r0 - k:r0 + k + 1, c0 - 2:c0 + int(8.5 / res) + 1]
-        ax.imshow(part, cmap=ListedColormap(colors), vmin=0, vmax=5, interpolation="none",
+        ax.imshow(part, cmap=ListedColormap(colors), vmin=0, vmax=6, interpolation="none",
                   extent=[-2.5 * res, (part.shape[1] - 2.5) * res, -(k + 0.5) * res, (k + 0.5) * res])
         t = np.linspace(-a, a, 60)
         ax.plot(np.r_[2 * np.cos(t), 8 * np.cos(t[::-1]), 2 * np.cos(a)],
@@ -212,10 +212,10 @@ def picture(path="figures/rover_eyes.png"):
         for side in ax.spines.values():
             side.set_color("#c2c2c2")
     axes[0].set_ylabel("metres")
-    names = ["Not seen", "Seen, no height", "Clear", "Caution", "Rock, height unknown", "Blocked"]
+    names = ["Not seen", "Seen, no height", "Clear", "Caution", "Rock, height unknown", "Tall, no box", "Blocked"]
     handles = [Patch(facecolor=q, edgecolor="#9a9a9a", lw=0.5, label=n) for q, n in zip(colors, names)]
     handles.append(plt.Line2D([], [], color="#257de0", marker=">", label="Rover and its view"))
-    fig.legend(handles=handles, loc="lower center", ncol=7, frameon=False, fontsize=8.5)
+    fig.legend(handles=handles, loc="lower center", ncol=8, frameon=False, fontsize=8.5)
     fig.tight_layout(rect=(0, 0.08, 1, 1))
     os.makedirs("figures", exist_ok=True)
     fig.savefig(path, dpi=200, facecolor="white")

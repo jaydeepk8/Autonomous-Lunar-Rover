@@ -83,9 +83,11 @@ def random_maps(n, seed=0):
                 bad = abs(got - want) > 1e-6 * max(want, 1) or path_problem(path, cost, want, start, goal)
                 wrong += bool(bad)
             lost = np.isinf(want)
+            late = rng.random() < 0.5
             if path is not None:
                 start = tuple(int(v) for v in path[min(int(rng.integers(0, 6)), len(path) - 1)])
-                d.move(start)
+                if not late:
+                    d.move(start)
             k = int(rng.integers(1, 40))
             r, c, v = rng.integers(h, size=k), rng.integers(w, size=k), draw(k)
             keep = ~(((r == start[0]) & (c == start[1])) | ((r == goal[0]) & (c == goal[1])))
@@ -93,6 +95,8 @@ def random_maps(n, seed=0):
             keep &= np.isin(np.arange(k), first)
             cost[r[keep], c[keep]] = v[keep]
             d.update(r[keep], c[keep], v[keep])
+            if late:
+                d.move(start)
     return checks, wrong, none, reopened
 
 

@@ -199,6 +199,8 @@ class DStarLite:
 
     def move(self, start):
         self.start = self._id(start)
+        self.km += _h(self.last, self.start, self.w)
+        self.last = self.start
 
     def update(self, rows, cols, new):
         """New costs for some cells; call plan() afterwards."""
@@ -209,8 +211,6 @@ class DStarLite:
             return 0
         if new.min() < 1.0:
             raise ValueError("costs below 1 break the distance estimate")
-        self.km += _h(self.last, self.start, self.w)
-        self.last = self.start
         _change(cells[diff], new[diff], self.cost, *self._tables(), self.start, self.goal, self.km, self.h, self.w)
         return int(diff.sum())
 
