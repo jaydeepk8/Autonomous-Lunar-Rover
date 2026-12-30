@@ -27,6 +27,7 @@ PARAMS = {
                           source="half speed on rocky ground, a hit then has a quarter of the energy"),
     "way_out": dict(value=15.0, unit="m", tag="assumed", source="drives this far to get out of ground that is too rocky"),
     "too_long": dict(value=1.6, unit="-", tag="assumed", source="path compared with the first plan, asks for a new route"),
+    "slack": dict(value=40.0, unit="m", tag="assumed", source="short paths may be this much longer before too_long counts"),
     "lamps_on": dict(value=0.8, unit="-", tag="assumed",
                      source="share of the view without a height; about 0.6 with headlights and 0.96 in the dark"),
     "start_known": dict(value=3.0, unit="m", tag="assumed", source="ground already known around the start"),
@@ -111,7 +112,7 @@ class Drive:
     def blocked_ahead(self, path):
         level = self.map.at_cells(path[:, 0], path[:, 1])
         s = np.r_[0.0, np.cumsum(np.hypot(*np.diff(path, axis=0).T))] * self.res
-        if self.driven + s[-1] > p("too_long") * self.first:
+        if self.driven + s[-1] > p("too_long") * self.first + p("slack"):
             return "too long"
         bad = level == TOO_ROCKY
         if bad[0]:

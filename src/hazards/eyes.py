@@ -35,6 +35,19 @@ def p(name):
     return PARAMS[name]["value"]
 
 
+def luck_at(x, y, seed, k):
+    # splitmix64 on the position in mm
+    with np.errstate(over="ignore"):
+        a = np.rint(np.asarray(x) * 1000).astype(np.int64).astype(np.uint64)
+        b = np.rint(np.asarray(y) * 1000).astype(np.int64).astype(np.uint64)
+        z = a * np.uint64(0x9E3779B97F4A7C15) ^ b * np.uint64(0xC2B2AE3D27D4EB4F)
+        z = z + np.uint64(1000003 * (seed + 1) + 7919 * k) * np.uint64(0x9E3779B97F4A7C15)
+        z = (z ^ (z >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+        z = (z ^ (z >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+        z = z ^ (z >> np.uint64(31))
+    return (z >> np.uint64(11)).astype(np.float64) / 2.0 ** 53
+
+
 def light(sunlit, phase=None, lamps=False):
     """Mix of 4.2 light kinds. phase: 0 = Sun behind the rover, 180 = Sun straight ahead."""
     if not sunlit:
@@ -101,24 +114,23 @@ class Eyes:
 
     def __init__(self, g, seed=1, sight=None):
         self.g, self.res, self.sight = g, g["res"], sight or Sight()
-        rng = np.random.default_rng([seed, 42])
         self.shape = g["hazard"].shape
         h, w = self.shape
 
         ro, n = g["rocks"], len(g["rocks"]["x"])
-        fake = self._false_rocks(rng)
+        fake = self._false_rocks(seed)
         self.x, self.y = np.concatenate([ro["x"], fake["x"]]), np.concatenate([ro["y"], fake["y"]])
         self.D = np.concatenate([ro["D"], np.full(len(fake["x"]), p("false_width"))])
         self.height = np.concatenate([ro["h"], np.zeros(len(fake["x"]))])
         self.fake = np.concatenate([np.zeros(n, dtype=int), fake["level"]])
         self.r, self.c = (g["y0"] - self.y) / self.res, (self.x - g["x0"]) / self.res
         # drawn once per rock and reused, a second look from the same spot shows nothing new
-        self.luck = rng.random((4, len(self.x)))
+        self.luck = np.stack([luck_at(self.x, self.y, seed, k) for k in range(4)])
         self.level = np.zeros(len(self.x), dtype=np.int64)
         self.tree = cKDTree(np.stack([self.x, self.y], axis=1))
-        k = int(round(p("patch") / self.res))
-        patch = rng.random((h // k + 1, w // k + 1), dtype=np.float32)
-        self.blind_luck = np.repeat(np.repeat(patch, k, 0), k, 1)[:h, :w]
+        i = np.floor((g["x0"] + np.arange(w) * self.res) / p("patch") + 1e-6)
+        j = np.floor((g["y0"] - np.arange(h) * self.res) / p("patch") + 1e-6)
+        self.blind_luck = luck_at(*np.meshgrid(i, j), seed, 9).astype(np.float32)
 
         ground = g["base"] + g["relief"]
         self.steep = gr.slope_deg(ground, self.res) > gr.p("slope_limit")
@@ -140,17 +152,25 @@ class Eyes:
         self.no_height = 0.0
         self.known = np.where(g["known"], BLOCKED, UNSEEN).astype(np.uint8)
 
-    def _false_rocks(self, rng):
+    def _false_rocks(self, seed):
         g, rate = self.g, self.sight.d["false_per_m2"]
         h, w = self.shape
         out = dict(x=[], y=[], level=[])
         self.most = {}
         for kind, level in (("caution", CAUTION), ("blocked", SUSPECT)):
             self.most[level] = max(max(v) for v in rate[kind].values())
-            n = rng.poisson(self.most[level] * h * w * self.res ** 2)
-            out["x"].append(g["x0"] + rng.random(n) * (w - 1) * self.res)
-            out["y"].append(g["y0"] - rng.random(n) * (h - 1) * self.res)
-            out["level"].append(np.full(n, level))
+            x, y = [], []
+            for i in range(int(g["x0"] // gr.TILE), int((g["x0"] + w * self.res) // gr.TILE) + 1):
+                for j in range(int((g["y0"] - h * self.res) // gr.TILE), int(g["y0"] // gr.TILE) + 1):
+                    rng = gr.rng_at(seed, 20 + level, 1.0, i, j)
+                    n = rng.poisson(self.most[level] * gr.TILE ** 2)
+                    x.append((i + rng.random(n)) * gr.TILE)
+                    y.append((j + rng.random(n)) * gr.TILE)
+            x, y = np.concatenate(x), np.concatenate(y)
+            ok = (x > g["x0"]) & (x < g["x0"] + (w - 1) * self.res) & (y < g["y0"]) & (y > g["y0"] - (h - 1) * self.res)
+            out["x"].append(x[ok])
+            out["y"].append(y[ok])
+            out["level"].append(np.full(int(ok.sum()), level))
         return {k: np.concatenate(v) for k, v in out.items()}
 
     def _mix(self, mix, f):
