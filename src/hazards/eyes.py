@@ -86,6 +86,17 @@ def _add(count, r, c, reach, level, sign):
                     count[level[i] - CAUTION, a, b] += sign
 
 
+@njit(cache=True)
+def _raise(risk, r, c, reach, value, a0, b0):
+    h, w = risk.shape
+    for i in range(len(r)):
+        y, x = r[i] - a0, c[i] - b0
+        for a in range(max(int(y - reach[i]), 0), min(int(y + reach[i]) + 2, h)):
+            for b in range(max(int(x - reach[i]), 0), min(int(x + reach[i]) + 2, w)):
+                if np.hypot(a - y, b - x) <= reach[i]:
+                    risk[a, b] = max(risk[a, b], value[i])
+
+
 class Eyes:
 
     def __init__(self, g, seed=1, sight=None):
@@ -124,6 +135,8 @@ class Eyes:
 
         self.count = np.zeros((4, h, w), dtype=np.int16)
         self.ground = np.full(self.shape, UNSEEN, dtype=np.uint8)
+        self.chance = np.zeros(len(self.x))
+        self.risk = np.zeros(self.shape, dtype=np.float32)
         self.no_height = 0.0
         self.known = np.where(g["known"], BLOCKED, UNSEEN).astype(np.uint8)
 
@@ -159,7 +172,7 @@ class Eyes:
         k = int(RANGE[1] / res) + 2
         a, b = max(int(r0) - k, 0), max(int(c0) - k, 0)
         window = np.s_[a:int(r0) + k + 2, b:int(c0) + k + 2]
-        before = self.known[window].copy()
+        before, risk = self.known[window].copy(), self.risk[window].copy()
 
         rr, cc = np.mgrid[a:a + before.shape[0], b:b + before.shape[1]]
         away, ok = self._view(x, y, look, self.g["x0"] + cc * res, self.g["y0"] - rr * res)
@@ -181,6 +194,10 @@ class Eyes:
         ok = _in_sight(self.z, self.top, r0, c0, eye, ri, ci, mid, self.D[i] / 2 / res + 1.5)
         i, away = i[ok], away[ok]
         self._rocks(i, away, mix)
+        i = np.array(self.tree.query_ball_point([x, y], 1.5 * RANGE[1] + gr.p("rock_max") / 2), dtype=int)
+        i = i[(self.level[i] > 0) & (self.level[i] < BLOCKED)]
+        self.risk[window] = 0.0
+        _raise(self.risk[window], self.r[i], self.c[i], self.D[i] / 2 / res + 0.5, self.chance[i], a, b)
 
         ground = self.ground[window]
         now = np.where((ground == CLEAR) & self.steep[window], BLOCKED, ground)
@@ -188,7 +205,7 @@ class Eyes:
             now = np.where(self.count[q][window] > 0, np.maximum(now, level), now)
         now = np.where(self.g["known"][window], BLOCKED, now).astype(np.uint8)
         self.known[window] = now
-        rr, cc = np.nonzero(now != before)
+        rr, cc = np.nonzero((now != before) | (self.risk[window] != risk))
         return rr + a, cc + b
 
     def _rocks(self, i, away, mix):
@@ -205,7 +222,7 @@ class Eyes:
             see = np.where(m, self.luck[0, i] < share, see)
             new = np.where(m, level, new)
         old = self.level[i]
-        # a height replaces "unknown", but blocked never goes back to caution
+       
         better = see & ((old == 0) | ((old == UNKNOWN) & (new != UNKNOWN)) | ((old != UNKNOWN) & (new >= SUSPECT) & (new > old)))
         i, old, new = i[better], old[better], new[better]
         reach = self.D[i] / 2 / self.res + 0.5
@@ -213,3 +230,6 @@ class Eyes:
         _add(self.count, self.r[i][m], self.c[i][m], reach[m], old[m], -1)
         _add(self.count, self.r[i], self.c[i], reach, new, 1)
         self.level[i] = new
+        seen = np.where(new == UNKNOWN, np.nan, np.where(fake[better] > 0, 0.06, reads[better]))
+        chance = self._mix(mix, lambda n: s.tall_chance(n, self.D[i], seen))
+        self.chance[i] = np.where(new == SUSPECT, self._mix(mix, s.real_share), chance)

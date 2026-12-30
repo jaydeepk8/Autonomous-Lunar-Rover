@@ -5,20 +5,19 @@ import argparse
 import os
 import time
 import numpy as np
-from scipy.ndimage import convolve, distance_transform_edt, label
+from scipy.ndimage import convolve, distance_transform_edt, label, maximum_filter
 
 import ground as gr
 from dstar import DStarLite
-from eyes import BLOCKED, CAUTION, CLEAR, SUSPECT, UNKNOWN, UNSEEN, Eyes, light
+from eyes import BLOCKED, CAUTION, CLEAR, UNSEEN, Eyes, light
 from sight import NAME, Sight
 
 PARAMS = {
     "step": dict(value=1.0, unit="m", tag="assumed", source="distance between two looks"),
-    "caution": dict(value=0.5, unit="-", tag="assumed", sweep=(0.0, 0.25, 1.0, 2.0),
+    "caution": dict(value=0.1, unit="-", tag="assumed", sweep=(0.0, 0.25, 0.5, 1.0),
                     source="extra cost per caution cell under the rover"),
-    "unknown": dict(value=20.0, unit="-", tag="assumed", source="cost next to a rock without a height"),
-    "suspect": dict(value=5.0, unit="-", tag="assumed", sweep=(20.0, 100.0),
-                    source="cost next to a tall thing that only stereo found"),
+    "hit_cost": dict(value=10.0, unit="m", tag="assumed", sweep=(25.0, 50.0, 100.0),
+                     source="detour worth taking to avoid one tall rock"),
     "lamps_on": dict(value=0.8, unit="-", tag="assumed",
                      source="share of the view without a height; about 0.6 with headlights and 0.96 in the dark"),
     "start_known": dict(value=3.0, unit="m", tag="assumed", source="ground already known around the start"),
@@ -48,6 +47,7 @@ class Drive:
         self.careful, self.lamps = careful, lamps
         self.caution = p("caution") if caution is None else caution
         self.reach = gr.p("rover_half_width") + gr.p("clearance")
+        self.near = disc(self.reach, self.res).astype(bool)
         self.body = disc(gr.p("rover_half_width"), self.res)
         self.eyes = Eyes(g, seed, sight)
         self.outside = g["hazard"] == gr.OUTSIDE
@@ -66,10 +66,11 @@ class Drive:
         known = np.where(self.felt[window], BLOCKED, self.eyes.known[window])
         out = np.where(known == CLEAR, 1.0, p("no_height"))
         out += self.caution * convolve((known == CAUTION).astype(np.int32), self.body, mode="constant")
-        for level, value in ((UNKNOWN, p("unknown")), (SUSPECT, p("suspect")), (BLOCKED, np.inf)):
-            near = distance_transform_edt(known != level) * self.res <= self.reach
-            if (known == level).any():
-                out[near] = np.maximum(out[near], value)
+        doubt = np.where(known == BLOCKED, 0.0, self.eyes.risk[window])
+        if doubt.any():
+            out += maximum_filter(doubt, footprint=self.near, mode="constant") * p("hit_cost") / (2 * self.reach)
+        if (known == BLOCKED).any():
+            out[distance_transform_edt(known != BLOCKED) * self.res <= self.reach] = np.inf
         out[self.outside[window]] = np.inf
         return out
 

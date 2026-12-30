@@ -13,6 +13,11 @@ NAME = {"sunlit": "Sun behind or side", "low_sun": "Facing the Sun", "headlights
 RANGE = (2.0, 8.0)                  # m, tested range
 HEIGHTS = (0.0, 0.05, 0.10, 0.15, 9.0)
 TALL = 0.15
+H_OVER_D = (0.60, 0.28)             # SLS-SPEC-159 3.4.1.4
+WIDTHS = np.geomspace(0.05, 3.0, 60)
+READ_STEP = 0.005
+HEIGHT_GRID = np.arange(0.0025, 1.5, 0.005)
+READS = np.arange(0.0, 0.1501, READ_STEP)
 QUANTILES = np.linspace(0.02, 0.98, 25)
 MISSED, BLOCKED = "missed", "blocked"
 STILL = 20                          # min cases
@@ -47,11 +52,30 @@ def fit(X, y, sign):
         use &= ~bad
 
 
+def chance_table(errors, measured):
+    # P(h > TALL | width, reading); last column without a reading
+    h = HEIGHT_GRID
+    low, high = (np.array(e) for e in errors)
+    out = np.zeros((len(WIDTHS), len(READS) + 1))
+    for i, w in enumerate(WIDTHS):
+        prior = np.exp(-0.5 * ((h / w - H_OVER_D[0]) / H_OVER_D[1]) ** 2) * (h > 0.1 * w) * (h < 1.2 * w)
+        prior = prior / max(prior.sum(), 1e-12)
+        lost = prior * (1 - measured)
+        out[i, -1] = lost[h > TALL].sum() / max(lost.sum(), 1e-12)
+        for j, r in enumerate(READS):
+            like = np.where(h[:, None] < SPLIT, r - h[:, None] - low, r - h[:, None] - high)
+            like = np.exp(-0.5 * (like / 0.01) ** 2).mean(axis=1) + 0.01
+            like = prior * like * measured
+            out[i, j] = like[h > TALL].sum() / max(like.sum(), 1e-12)
+    return out
+
+
 class Sight:
 
     def __init__(self, path=TABLE):
         with open(path) as f:
             self.d = json.load(f)
+        self.tables = {}
         self.edges = np.array(self.d["rings"]["edges_m"])
 
     def chance(self, light, distance, height):
@@ -80,6 +104,17 @@ class Sight:
         low, high = self.d["boxed"][light]
         return np.where(np.asarray(height) < TALL, low, high)
 
+    def real_share(self, light):
+        return self.d["real_share"][light]
+
+    def tall_chance(self, light, width, reading):
+        if light not in self.tables:
+            self.tables[light] = chance_table(self.d["error_m"][light], self.measured(light, 5.0, HEIGHT_GRID))
+        i = np.abs(np.log(np.maximum(width, 0.01))[..., None] - np.log(WIDTHS)).argmin(axis=-1)
+        known = np.isfinite(reading)
+        j = np.clip(np.rint(np.where(known, reading, 0.0) / READ_STEP).astype(int), 0, len(READS) - 1)
+        return np.where(known, self.tables[light][i, j], self.tables[light][i, -1])
+
     def blocked_from(self):
         return self.d["blocked_from_m"]
 
@@ -103,7 +138,7 @@ def tidy(top, bottom, least=30.0):
 
 
 def build(d, check):
-    out = dict(notice={}, measure={}, error_m={}, boxed={}, blind={}, false_per_m2=dict(caution={}, blocked={}), cases={},
+    out = dict(notice={}, measure={}, error_m={}, boxed={}, real_share={}, blind={}, false_per_m2=dict(caution={}, blocked={}), cases={},
                blocked_from_m=float(np.mean(list(check["block_from_m"].values()))),
                rings=dict(edges_m=check["rings"]["edges_m"]), tested_range_m=RANGE)
     for light in LIGHTS:
@@ -114,6 +149,9 @@ def build(d, check):
         seen = got.stereo_m.notna()
         tall = got.laser_m >= TALL
         out["boxed"][light] = [round(float((m.box.sum() + 1) / (len(m) + 1)), 4) for m in (got[~tall], got[tall])]
+        bare = got[(got.box == 0) & (got.blocked == 1)]
+        false = float(np.sum(check["rings"].get(light, {}).get("false_blocked", 0)))
+        out["real_share"][light] = round(float(((bare.laser_m >= TALL).sum() + 1) / (len(bare) + false + 2)), 4)
         out["measure"][light] = fit(terms(got.ground_m, got.laser_m), seen.to_numpy(float), (0, -1, 0)).round(5).tolist()
         got = got[seen]
         err, high = (got.stereo_m - got.laser_m).to_numpy(), (got.laser_m >= SPLIT).to_numpy()
@@ -253,6 +291,8 @@ def main():
         print(f"  {NAME[light]:<20s}{say(tall):>20s}{say(low):>21s}{s.blind(light, mid).mean():18.0%}{soft:15.2f}{hard:15.2f}")
     print("\n  noticed tall rocks that also had a detector box: " + ", ".join(
         f"{NAME[k].lower()} {table['boxed'][k][1]:.0%}" for k in LIGHTS))
+    print("  tall things without a box that are really a rock over 15 cm: " + ", ".join(
+        f"{NAME[k].lower()} {table['real_share'][k]:.0%}" for k in LIGHTS))
     print(f"\n  blocked from {s.blocked_from() * 100:.1f} cm; tested from {RANGE[0]:.0f} to {RANGE[1]:.0f} m, "
           "nothing is promised beyond that")
     print(f"  wrote {TABLE}")
