@@ -12,7 +12,7 @@ from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
 
 import ground as gr
-from ground import (ROCK_LAWS, CRATER_LAW, CRATER_CLASSES, FREE, ROCK, CRATER, STEEP, CAUTION, OUTSIDE,
+from ground import (ROCK_LAWS, CRATER_LAW, CRATER_CLASSES, FREE, ROCK, CAUTION, OUTSIDE,
                     build, count_law, summary, p)
 
 TEST_ROUTE = np.array([[0.0, 0.0], [1500.0, 0.0]])   # flat test ground, 1.5 km straight
@@ -39,10 +39,10 @@ def report_params():
     print()
 
 
-def check_counts(name, D, law, area, sizes, top, factor=1.0):
+def check_counts(name, D, law, area, sizes, top, factor=1.0, share=1.0):
     ok = True
     for d in sizes:
-        want = (count_law(d, law, factor) - count_law(top, law, factor)) * area
+        want = (count_law(d, law, factor) - count_law(top, law, factor)) * area * share
         got = int((D >= d).sum())
         z = (got - want) / np.sqrt(want)
         ok &= abs(z) < 4
@@ -110,6 +110,81 @@ def check_grid(g, ground):
           f"{s['share_blocked']:.1%}, way through: {'yes' if s['way_all'] else 'NO'}\n")
 
 
+def check_patches():
+    title("ROCKY AREAS ON PATCHY GROUND")
+    for share in (0.1, 0.2, 0.3):
+        x, y = (v.ravel() for v in np.meshgrid(np.arange(0.0, 6000.0, 20.0), np.arange(0.0, 6000.0, 20.0)))
+        got = np.array([(gr.rockiness(x, y, gr.rocky_areas(x, y, seed, share)) > 0).mean() for seed in range(6)])
+        sd = got.std(ddof=1) / np.sqrt(got.size)
+        ok = abs(got.mean() - share) < max(4 * sd, 0.01)
+        print(f"  asked for {share:.0%} rocky, built {got.mean():.1%} over 6 areas of 36 km2   "
+              f"{verdict(f'rocky share {share:.0%}', ok)}")
+    print()
+
+    g = build(TEST_ROUTE, "patchy", 1.0, seed=3, share=0.3)
+    ro, res = g["rocks"], g["res"]
+    level = gr.rockiness(ro["x"], ro["y"], g["areas"])
+    r, c = np.nonzero(g["dist"] <= p("strip_half") + gr.PROFILE_R * p("crater_max") / 2.0)
+    here = gr.rockiness(g["x0"] + c * res, g["y0"] - r * res, g["areas"])
+    print(f"  {'':<22s}{'hectares':>9s}{'law':>9s}{'built':>8s}{'tall rocks per 40 m cell':>26s}{'z':>6s}")
+    for name, lo, hi in (("outside", -1, 0), ("slightly rocky", 0, 0.5), ("very rocky", 0.5, 1)):
+        m, cells = (level > lo) & (level <= hi) & ~ro["near"], (here > lo) & (here <= hi)
+        law = ROCK_LAWS["typical" if name == "outside" else "blocky"]
+        rate = (count_law(p("rock_min"), law) - count_law(p("rock_max"), law)) / (1.0 + gr.rim_share(1.0))
+        want = rate * res ** 2 * (cells.sum() if name == "outside" else here[cells].sum())
+        z = (m.sum() - want) / np.sqrt(max(want, 1))
+        tall = (m & (ro["h"] > p("rock_limit"))).sum() / max(cells.sum() * res ** 2 / 1600.0, 1e-9)
+        print(f"  {name:<22s}{cells.sum() * res ** 2 / 1e4:9.1f}{want:9.0f}{m.sum():8d}{tall:26.0f}{z:6.1f}   "
+              f"{verdict(f'patchy: {name}', abs(z) < 4)}")
+    print()
+
+
+def check_same_place():
+    title("SAME PLACE, SAME GROUND")
+    one = build(np.array([[0.0, 0.0], [300.0, 0.0]]), "patchy", 1.0, seed=5, share=0.3)
+    two = build(np.array([[150.0, -120.0], [150.3, 200.0]]), "patchy", 1.0, seed=5, share=0.3)
+
+    def spots(g):
+        r, c = np.nonzero(g["hazard"] != OUTSIDE)
+        x, y = np.rint((g["x0"] / g["res"] + c)).astype(int), np.rint((g["y0"] / g["res"] - r)).astype(int)
+        return {(i, j): v for i, j, v in zip(x.tolist(), y.tolist(), g["hazard"][r, c].tolist())}
+
+    a, b = spots(one), spots(two)
+    both = a.keys() & b.keys()
+    wrong = sum(a[k] != b[k] for k in both)
+    print(f"  two crossing routes share {len(both)} cells, different: {wrong}   "
+          f"{verdict('same place, same ground', len(both) > 10000 and wrong == 0)}\n")
+
+
+def plot_patches(path="figures/ground_patches.png"):
+    shares = (0.1, 0.2, 0.3)
+    fig, axes = plt.subplots(3, 1, figsize=(9.6, 4.6), sharex=True)
+    for ax, share in zip(axes, shares):
+        g = build(np.array([[0.0, 0.0], [600.0, 0.0]]), "patchy", 1.0, seed=8, share=share)
+        ro = g["rocks"]
+        m = (ro["h"] > p("rock_limit")) & (np.abs(ro["y"]) < 40) & (ro["x"] > 0) & (ro["x"] < 600)
+        ax.imshow(np.where(g["rocky"] > 0, g["rocky"], np.nan), cmap="Oranges", vmin=-0.1, vmax=2.2,
+                  interpolation="none",
+                  extent=[g["x0"], g["x0"] + g["rocky"].shape[1] * g["res"],
+                          g["y0"] - g["rocky"].shape[0] * g["res"], g["y0"]])
+        ax.plot(ro["x"][m], ro["y"][m], ".", color="#3b3f45", ms=1.6, mew=0)
+        ax.plot([0, 600], [0, 0], color="#00b894", lw=1.4)
+        ax.set_xlim(0, 600)
+        ax.set_ylim(-40, 40)
+        ax.set_title(f"{share:.0%} of the area is rocky", loc="left", fontsize=9.5)
+        ax.set_ylabel("metres", fontsize=8.5)
+        ax.tick_params(labelsize=8)
+    axes[-1].set_xlabel("metres", fontsize=8.5)
+    handles = [plt.Line2D([], [], color="#3b3f45", marker=".", ls="", label=f"Rock over {p('rock_limit') * 100:.0f} cm"),
+               Patch(color="#fdd9b5", label="Rocky area, darker = more rocks"),
+               plt.Line2D([], [], color="#00b894", label="Planned route")]
+    fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=8.5)
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    fig.savefig(path, dpi=200, facecolor="white")
+    plt.close(fig)
+    print(f"  wrote {path}\n")
+
+
 def compare_surveys():
     title("AGAINST REAL BOULDER AND CRATER COUNTS  (per km2; not a pass / fail test)")
     n = {k: count_law(np.array([1.0, 0.65]), v) * 1e6 for k, v in ROCK_LAWS.items()}
@@ -165,8 +240,8 @@ def main():
     built = {k: build(TEST_ROUTE, k, 1.0, seed=3) for k in ROCK_LAWS}
     title("COUNTS ON FLAT TEST GROUND  (|z| under 4 is a match)")
     for k, g in built.items():
-        check_counts(f"{k} rocks", g["rocks"]["D"], ROCK_LAWS[k], g["area"], (0.1, 0.25, 0.5, 1.0),
-                     p("rock_max"))
+        check_counts(f"{k} rocks", g["rocks"]["D"][~g["rocks"]["near"]], ROCK_LAWS[k], g["area"],
+                     (0.1, 0.25, 0.5, 1.0), p("rock_max"), share=1.0 / (1.0 + gr.rim_share(1.0)))
     g2 = build(TEST_ROUTE, "typical", 2.0, seed=3)
     check_counts("craters", built["typical"]["craters"]["D"], CRATER_LAW, built["typical"]["area"],
                  (1.0, 2.0, 5.0, 10.0), p("crater_max"))
@@ -183,8 +258,11 @@ def main():
     diff = not np.array_equal(other["hazard"], built["typical"]["hazard"])
     print(f"  same seed gives the same ground, new seed a new one: {verdict('seeds', same and diff)}\n")
 
+    check_patches()
+    check_same_place()
     compare_surveys()
     plot(list(built.values()))
+    plot_patches()
     title("RESULT")
     for name, ok in RESULTS:
         print(f"  {'PASS' if ok else 'FAIL'}  {name}")

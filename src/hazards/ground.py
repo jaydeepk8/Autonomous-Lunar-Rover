@@ -56,6 +56,16 @@ PARAMS = {
     "rocky_boost": dict(
         value=5.0, unit="-", tag="assumed", sweep=(1.0, 10.0),
         source="rock density at the rim of a fresh crater compared with open ground"),
+    "rocky_share": dict(
+        value=0.2, unit="-", tag="assumed", sweep=(0.1, 0.3),
+        source="share of patchy ground inside rocky areas; boulders near Shackleton are uneven, no share published"),
+    "patch_min": dict(
+        value=30.0, unit="m", tag="assumed", source="radius of the smallest rocky area"),
+    "rocky_min": dict(
+        value=0.2, unit="-", tag="assumed",
+        source="rocks in the mildest rocky area compared with blocky ground; the worst has all of them"),
+    "patch_max": dict(
+        value=100.0, unit="m", tag="assumed", source="radius of the largest rocky area"),
     "rocky_decay": dict(
         value=0.7, unit="crater radii", tag="assumed",
         source="how fast the extra rocks thin out; same decay as NASA synthterrain"),
@@ -82,6 +92,7 @@ FRESH_DEPTH = ((10.0, 0.10), (np.inf, 0.11))   # fresh depth / width below 10 m,
 FREE, ROCK, CRATER, STEEP, CAUTION, OUTSIDE = 0, 1, 2, 3, 4, 255
 PROFILE_R = 3.0      # crater shapes are built out to 3 radii
 PROFILE_N = 151
+TILE, BLOCK, SHIFT = 40.0, 200.0, 10 ** 6
 
 LIMITATIONS = [
     "Rocks and craters are generated from published size laws; they are not the real ones at Site04.",
@@ -93,6 +104,7 @@ LIMITATIONS = [
     "Crater wall steepness follows NASA's class shares for all craters under 1 km. Small fresh craters "
     "are shallower than the same table says, so wall slope and depth cannot both match; slope is matched.",
     "Craters over 20 m are taken from the 5 m elevation map, which may smooth them.",
+    "Size, shape, share and rockiness of the rocky areas on patchy ground are assumed, not measured at this site.",
     "Soft soil that looks normal is not modelled.",
     "Rocks up to the height limit are marked caution whatever their shape; how sharp they are is not modelled.",
     "Rocks narrower than 10 cm are not built.",
@@ -197,7 +209,7 @@ def _stamp_craters(z, x0, y0, res, cx, cy, D, table):
 def _stamp_rocks(haz, x0, y0, res, rx, ry, D, code, outside, only_free):
     h, w = haz.shape
     for i in range(len(D)):
-        reach = D[i] / 2.0 + res / 2.0      # count a cell as soon as the rock touches it
+        reach = max(D[i] / 2.0 + res / 2.0, 0.71 * res)      # count a cell as soon as the rock touches it
         c0, c1 = int((rx[i] - reach - x0) / res), int((rx[i] + reach - x0) / res) + 1
         r0, r1 = int((y0 - ry[i] - reach) / res), int((y0 - ry[i] + reach) / res) + 1
         for r in range(max(r0, 0), min(r1 + 1, h)):
@@ -223,53 +235,123 @@ def distance_to_route(shape, x0, y0, res, route):
     return (distance_transform_edt(away) * res).astype(np.float32)
 
 
-def place_rocks(cells, width, x0, y0, res, craters, law, rng):
-    """Random spots, plus extra rocks round fresh craters; the total still follows the law."""
-    lo, hi = p("rock_min"), p("rock_max")
-    n_cells = cells.size
-    area = n_cells * res ** 2
-    n = rng.poisson((count_law(lo, law) - count_law(hi, law)) * area)
+def rng_at(seed, kind, factor, i, j):
+    return np.random.default_rng([seed, kind, int(round(factor * 100)), i + SHIFT, j + SHIFT])
 
+
+def tiles(x, y, size):
+    a = np.stack([np.floor(x / size), np.floor(y / size)], axis=1).astype(int)
+    return [tuple(int(v) for v in t) for t in np.unique(a, axis=0)]
+
+
+def rim_ring():
     s = np.linspace(1.0, PROFILE_R, 200)
     w = np.exp(-(s - 1.0) / p("rocky_decay")) * s
-    ring = 2.0 * np.pi * w.sum() * (s[1] - s[0])
-    src = np.flatnonzero((craters["cls"] <= 1) & (craters["D"] >= p("rocky_crater_min")))
-    extra = (p("rocky_boost") - 1.0) * ring * (craters["D"][src] / 2.0) ** 2
-    n_near = rng.binomial(n, extra.sum() / (area + extra.sum())) if src.size else 0
-
-    pick = cells[rng.integers(n_cells, size=n - n_near)]
-    r, c = np.divmod(pick, width)
-    x = x0 + (c + rng.random(r.size) - 0.5) * res
-    y = y0 - (r + rng.random(r.size) - 0.5) * res
-    if n_near:
-        k = src[rng.choice(src.size, size=n_near, p=extra / extra.sum())]
-        d = rng.choice(s, size=n_near, p=w / w.sum()) * craters["D"][k] / 2.0
-        a = rng.random(n_near) * 2.0 * np.pi
-        x = np.concatenate([x, craters["x"][k] + d * np.cos(a)])
-        y = np.concatenate([y, craters["y"][k] + d * np.sin(a)])
-    D = draw_sizes(n, law, lo, hi, rng)
-    return dict(x=x, y=y, D=D, h=D * draw_height_ratio(n, rng), near_crater=n_near)
+    return s, w / w.sum(), 2.0 * np.pi * w.sum() * (s[1] - s[0])
 
 
-def build(route, ground="typical", crater_factor=1.0, seed=1, base_fn=None):
-    """True ground along a route. route: (n, 2) map x, y in m. The rover never gets to see this."""
-    rng = np.random.default_rng([seed, sorted(ROCK_LAWS).index(ground), int(round(crater_factor * 100))])
+def rim_share(factor):
+    # extra rock area per m2 of ground
+    D = np.linspace(p("rocky_crater_min"), p("crater_max"), 400)
+    density = -np.gradient(count_law(D, CRATER_LAW, factor), D)
+    fresh = CRATER_CLASSES[0]["share"] + CRATER_CLASSES[1]["share"]
+    return fresh * (p("rocky_boost") - 1.0) * rim_ring()[2] * np.trapezoid(density * (D / 2.0) ** 2, D)
+
+
+def tile_craters(i, j, factor, seed):
+    rng = rng_at(seed, 0, factor, i, j)
+    lo, hi = p("crater_min"), p("crater_max")
+    n = rng.poisson((count_law(lo, CRATER_LAW, factor) - count_law(hi, CRATER_LAW, factor)) * TILE ** 2)
+    xy = ((i + rng.random(n)) * TILE, (j + rng.random(n)) * TILE)
+    return draw_craters(xy, draw_sizes(n, CRATER_LAW, lo, hi, rng), rng)
+
+
+def tile_rocks(i, j, name, craters, factor, seed):
+    rng = rng_at(seed, 1 + sorted(ROCK_LAWS).index(name), factor, i, j)
+    law, lo, hi = ROCK_LAWS[name], p("rock_min"), p("rock_max")
+    rate = (count_law(lo, law) - count_law(hi, law)) / (1.0 + rim_share(factor))
+    n = rng.poisson(rate * TILE ** 2)
+    x, y = [(i + rng.random(n)) * TILE], [(j + rng.random(n)) * TILE]
+    s, w, ring = rim_ring()
+    for k in np.flatnonzero((craters["cls"] <= 1) & (craters["D"] >= p("rocky_crater_min"))):
+        R = craters["D"][k] / 2.0
+        m = rng.poisson(rate * (p("rocky_boost") - 1.0) * ring * R ** 2)
+        d, a = rng.choice(s, size=m, p=w) * R, rng.random(m) * 2.0 * np.pi
+        x.append(craters["x"][k] + d * np.cos(a))
+        y.append(craters["y"][k] + d * np.sin(a))
+    x, y = np.concatenate(x), np.concatenate(y)
+    D = draw_sizes(x.size, law, lo, hi, rng)
+    h = D * draw_height_ratio(x.size, rng)
+    return dict(x=x, y=y, D=D, h=h, near=np.arange(x.size) >= n, luck=rng.random(x.size))
+
+
+def join(parts, keep):
+    out = {k: np.concatenate([q[k] for q in parts]) for k in parts[0]}
+    m = keep(out["x"], out["y"])
+    return {k: v[m] for k, v in out.items()}
+
+
+def rocky_areas(x, y, seed, share):
+    lo, hi = p("patch_min"), p("patch_max")
+    rate = -np.log(1.0 - share) / (np.pi * (hi ** 3 - lo ** 3) / (3.0 * (hi - lo)))
+    near = {(i + a, j + b) for i, j in tiles(x, y, BLOCK) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+    out = []
+    for i, j in sorted(near):
+        rng = rng_at(seed, 9, share, i, j)
+        n = rng.poisson(rate * BLOCK ** 2)
+        out.append(np.stack([(i + rng.random(n)) * BLOCK, (j + rng.random(n)) * BLOCK,
+                             lo + (hi - lo) * rng.random(n),
+                             p("rocky_min") + (1.0 - p("rocky_min")) * rng.random(n)], axis=1))
+    return np.concatenate(out)
+
+
+def rockiness(x, y, areas):
+    # 0 = typical, 1 = blocky
+    out = np.zeros(np.broadcast(x, y).shape, dtype=np.float32)
+    for cx, cy, R, level in areas:
+        m = np.hypot(x - cx, y - cy) <= R
+        out[m] = np.maximum(out[m], level)
+    return out
+
+
+def build(route, ground="typical", crater_factor=1.0, seed=1, base_fn=None, share=None):
     res, half = p("res"), p("strip_half")
-    margin = half + p("crater_max")        # craters centred just outside still reach in
+    margin = half + PROFILE_R * p("crater_max") / 2.0
     route = np.asarray(route, dtype=float)
-    x0, y0 = route[:, 0].min() - margin, route[:, 1].max() + margin
+    x0 = np.floor((route[:, 0].min() - margin) / res) * res
+    y0 = np.ceil((route[:, 1].max() + margin) / res) * res
     w = int(np.ceil((route[:, 0].max() + margin - x0) / res)) + 1
     h = int(np.ceil((y0 - route[:, 1].min() + margin) / res)) + 1
     dist = distance_to_route((h, w), x0, y0, res, route)
-    cells = np.flatnonzero(dist <= margin)
-    area = cells.size * res ** 2
+    r, c = np.nonzero(dist <= margin)
+    area = r.size * res ** 2
+    cx, cy = x0 + c * res, y0 - r * res
+    here = tiles(cx, cy, TILE)
 
-    lo, hi = p("crater_min"), p("crater_max")
-    n = rng.poisson((count_law(lo, CRATER_LAW, crater_factor)
-                     - count_law(hi, CRATER_LAW, crater_factor)) * area)
-    r, c = np.divmod(cells[rng.integers(cells.size, size=n)], w)
-    xy = (x0 + (c + rng.random(n) - 0.5) * res, y0 - (r + rng.random(n) - 0.5) * res)
-    craters = draw_craters(xy, draw_sizes(n, CRATER_LAW, lo, hi, rng), rng)
+    def inside(x, y):
+        a, b = np.rint((y0 - y) / res).astype(int), np.rint((x - x0) / res).astype(int)
+        ok = (a >= 0) & (b >= 0) & (a < h) & (b < w)
+        ok[ok] = dist[a[ok], b[ok]] <= margin
+        return ok
+
+    raw = {t: tile_craters(*t, crater_factor, seed) for t in here}
+    craters = join(list(raw.values()), inside)
+    share = p("rocky_share") if share is None else share
+    areas = rocky_areas(cx, cy, seed, share) if ground == "patchy" else np.zeros((0, 4))
+
+    def rocks_of(name):
+        return join([tile_rocks(*t, name, raw[t], crater_factor, seed) for t in here], inside)
+
+    yy, xx = np.ogrid[:h, :w]
+    if ground == "patchy":
+        easy, hard = rocks_of("typical"), rocks_of("blocky")
+        a = rockiness(easy["x"], easy["y"], areas) == 0
+        b = hard["luck"] < rockiness(hard["x"], hard["y"], areas)
+        rocks = {k: np.concatenate([easy[k][a], hard[k][b]]) for k in easy}
+        rocky = rockiness(x0 + xx * res, y0 - yy * res, areas)
+    else:
+        rocks = rocks_of(ground)
+        rocky = np.full((h, w), float(ground == "blocky"), dtype=np.float32)
 
     relief = np.zeros((h, w), dtype=np.float32)
     for k, (_, dd) in enumerate(FRESH_DEPTH):
@@ -277,8 +359,6 @@ def build(route, ground="typical", crater_factor=1.0, seed=1, base_fn=None):
         if m.any():
             _stamp_craters(relief, x0, y0, res, craters["x"][m], craters["y"][m], craters["D"][m],
                            crater_shapes(dd)[1][craters["shape"][m]])
-
-    rocks = place_rocks(cells, w, x0, y0, res, craters, ROCK_LAWS[ground], rng)
 
     base = np.zeros_like(relief) if base_fn is None else base_fn(x0, y0, res, (h, w))
     lim = p("slope_limit")
@@ -291,11 +371,10 @@ def build(route, ground="typical", crater_factor=1.0, seed=1, base_fn=None):
     haz[dist > half] = OUTSIDE
     tall = rocks["h"] > p("rock_limit")
     _stamp_rocks(haz, x0, y0, res, rocks["x"][tall], rocks["y"][tall], rocks["D"][tall], ROCK, OUTSIDE, False)
-    # caution must not hide a blocked cell
     _stamp_rocks(haz, x0, y0, res, rocks["x"][~tall], rocks["y"][~tall], rocks["D"][~tall], CAUTION, OUTSIDE, True)
     return dict(x0=x0, y0=y0, res=res, route=route, area=area, hazard=haz, known=steep_known,
                 base=base, relief=relief, rocks=rocks, craters=craters, dist=dist,
-                ground=ground, crater_factor=crater_factor, seed=seed)
+                ground=ground, crater_factor=crater_factor, seed=seed, rocky=rocky, areas=areas, share=share)
 
 
 def blocked_for_rover(hazard, res):
@@ -358,6 +437,7 @@ def summary(g):
         share_caution=float((g["hazard"][inside] == CAUTION).mean()),
         share_crater=float((g["hazard"][inside] == CRATER).mean()),
         share_steep=float((g["hazard"][inside] == STEEP).mean()),
+        share_rocky=float((g["rocky"][inside] > 0).mean()),
         share_blocked=float(blocked_for_rover(g["hazard"], g["res"])[inside].mean()),
         way_known=way_through(g, known_only), way_all=way_through(g, g["hazard"]))
 
@@ -365,7 +445,7 @@ def summary(g):
 def save(g, path, extra=None):
     meta = dict(ground=g["ground"], crater_factor=g["crater_factor"], seed=g["seed"],
                 params={k: v["value"] for k, v in PARAMS.items()},
-                rock_law=ROCK_LAWS[g["ground"]], crater_law=CRATER_LAW,
+                rock_law=ROCK_LAWS.get(g["ground"], ROCK_LAWS), rocky_share=g["share"], crater_law=CRATER_LAW,
                 codes=dict(free=FREE, rock=ROCK, crater=CRATER, steep_known=STEEP, caution=CAUTION, outside=OUTSIDE),
                 summary=summary(g), limitations=LIMITATIONS, **(extra or {}))
     ro, cr = g["rocks"], g["craters"]
@@ -378,6 +458,7 @@ def save(g, path, extra=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     np.savez_compressed(
         path, meta=json.dumps(meta), x0=g["x0"], y0=g["y0"], res=g["res"], route=g["route"],
+        rocky=trim(g["rocky"]), areas=g["areas"],
         hazard=g["hazard"], known=g["known"] & ~out, base=trim(g["base"]), relief=trim(g["relief"]),
         rocks=np.stack([ro["x"], ro["y"], ro["D"], ro["h"]], axis=1),
         craters=np.stack([cr["x"], cr["y"], cr["D"], cr["depth"], cr["wall"]], axis=1))
@@ -447,19 +528,20 @@ def main():
           f"{'crater hits':>12s} {'small rocks':>12s} {'rock':>6s} {'caution':>8s} {'crater':>7s} "
           f"{'steep':>6s} {'no-go':>6s} {'way through':>12s}")
     s = None
-    for ground in ROCK_LAWS:
-        for factor in (1.0, 2.0):
-            t0 = time.time()
-            g = build(route, ground, factor, a.seed, base_fn)
-            path = f"results/ground/{ground}_c{factor:.0f}_s{a.seed}.npz"
-            s = save(g, path, dict(route_info=info))["summary"]
-            print(f"  {ground:<9s} {factor:6.0f}x {s['rocks_tall']:11d} {s['rocks_tall_per_cell']:9.1f} "
-                  f"{s['rock_hits_per_km']:7.1f}/km {s['crater_hits_per_km']:9.1f}/km "
-                  f"{s['small_per_km']:9.0f}/km "
-                  f"{s['share_rock']:6.1%} {s['share_caution']:8.1%} {s['share_crater']:7.2%} "
-                  f"{s['share_steep']:6.1%} "
-                  f"{s['share_blocked']:6.1%} {'yes' if s['way_all'] else 'NO':>12s}"
-                  f"   {time.time() - t0:.0f} s", flush=True)
+    cases = [(k, f, None) for k in ROCK_LAWS for f in (1.0, 2.0)] + [("patchy", 1.0, q) for q in (0.1, 0.2, 0.3)]
+    for ground, factor, share in cases:
+        t0 = time.time()
+        g = build(route, ground, factor, a.seed, base_fn, share)
+        name = ground if share is None else f"{ground}{100 * share:.0f}"
+        path = f"results/ground/{name}_c{factor:.0f}_s{a.seed}.npz"
+        s = save(g, path, dict(route_info=info))["summary"]
+        print(f"  {name:<9s} {factor:6.0f}x {s['rocks_tall']:11d} {s['rocks_tall_per_cell']:9.1f} "
+              f"{s['rock_hits_per_km']:7.1f}/km {s['crater_hits_per_km']:9.1f}/km "
+              f"{s['small_per_km']:9.0f}/km "
+              f"{s['share_rock']:6.1%} {s['share_caution']:8.1%} {s['share_crater']:7.2%} "
+              f"{s['share_steep']:6.1%} "
+              f"{s['share_blocked']:6.1%} {'yes' if s['way_all'] else 'NO':>12s}"
+              f"   {time.time() - t0:.0f} s", flush=True)
     print(f"\n  way through using only the known steep ground: {'yes' if s['way_known'] else 'NO'}")
     print("  hits   : obstacles the rover would touch if it drove the planned line without looking")
     print(f"  small  : rocks up to {p('rock_limit') * 100:.0f} cm tall that pass under the rover on that line (caution)")
