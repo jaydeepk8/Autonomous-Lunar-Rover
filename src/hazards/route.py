@@ -32,11 +32,16 @@ class Router:
     def __init__(self, planner):
         self.pl, self.shape = planner, planner.shape
         self.level = np.full(self.shape, UNSEEN, dtype=np.uint8)
+        self.closed = np.zeros(self.shape, dtype=bool)
         self.maps = {}
 
     def mark(self, cells, level):
         r, c = np.divmod(np.atleast_1d(cells), self.shape[1])
-        self.level[r, c] = level
+        self.level[r, c] = np.where(self.closed[r, c], BAD, level)
+
+    def close(self, cell):
+        self.closed.flat[int(cell)] = True
+        self.mark(cell, BAD)
 
     def costs(self, hour):
         if hour not in self.maps:

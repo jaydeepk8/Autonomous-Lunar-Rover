@@ -110,6 +110,13 @@ def main(world=None, planner=None, base_fn=None):
     line("rocky areas on the way", t, out, out["result"] == "done" and out["battery_min"] >= t.floor
          or out["reason"] is not None and out["result"] != "lost")
 
+    ro = t.router
+    stops = sum(e["event"] in tr.GROUND for e in t.log)
+    ro.mark(np.flatnonzero(ro.closed), tr.EASY)
+    print(f"  {'squares stay closed after a stop':<34s}{stops} stops, {int(ro.closed.sum())} closed squares, "
+          f"{int((ro.level[ro.closed] != tr.BAD).sum())} opened again   "
+          f"{verdict('squares stay closed', ro.closed.sum() == stops and (ro.level[ro.closed] == tr.BAD).all())}")
+
     t = trip(battery=0.72 * W.cap)
     out = t.fly(target, start, hour)
     line("starts with a low battery", t, out, in_order(t, "charging", "charged", "goes on") and out["result"] != "lost"

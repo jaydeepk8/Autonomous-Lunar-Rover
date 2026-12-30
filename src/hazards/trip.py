@@ -27,6 +27,7 @@ PARAMS = {
     "hits_max": dict(value=3, unit="-", tag="assumed", source="tall rocks hit within hits_m, then this way is given up"),
     "hits_m": dict(value=50.0, unit="m", tag="assumed", source="see hits_max"),
     "back_out": dict(value=5.0, unit="m", tag="assumed", source="backs out this far past the edge of rocky ground"),
+    "reverse": dict(value=20.0, unit="m", tag="assumed", source="reverses this far on its own track when it is stuck without a view"),
     "back_most": dict(value=80.0, unit="m", tag="assumed", source="never backs out further than this"),
     "charge_to": dict(value=0.98, unit="-", tag="assumed", source="share of the battery at which it drives on"),
     "charges_max": dict(value=3, unit="-", tag="assumed", source="then the target is given up"),
@@ -69,7 +70,7 @@ class Leg(Drive):
             return None
         self.lamps = t.lamps
         self.mix = t.light_at(self.square(self.pos), math.degrees(math.atan2(ty - y, tx - x)))
-        path = super().look(to)
+        path = self.path() if t.blind else super().look(to)
         t.lamps_on = "headlights" in self.mix
         return path
 
@@ -85,7 +86,7 @@ class Leg(Drive):
 class Trip:
 
     def __init__(self, world, planner, ground="patchy", share=0.3, seed=1, base_fn=None, sight=None,
-                 careful=True, lamps=True, battery=None, faults=True, record=False):
+                 careful=True, lamps=True, battery=None, faults=True, record=False, blind=False):
         self.w, self.pl, self.router = world, planner, Router(planner)
         self.ground, self.share, self.seed, self.base_fn = ground, share, seed, base_fn
         self.sight, self.careful, self.lamps = sight or Sight(), careful, lamps
@@ -103,6 +104,8 @@ class Trip:
         self.hits, self.felt, self.lamps_on = [], [], False
         self.small = self.steep = self.looks = self.charges = self.tries = 0
         self.fault = self.reached = self.creeping = False
+        self.blind, self.stopped = blind, 0
+        self.careful &= not blind
         self.recent, self.trail, self.fault_at = [], [], []
 
     def square(self, x, y):
@@ -263,7 +266,22 @@ class Trip:
         self.learn(leg, end)
         if leg.judge and end in GROUND:
             self.back_out(leg)
+        if not leg.judge:
+            self.no_way(leg, end)
         return end
+
+    def no_way(self, leg, end):
+        if end not in GROUND:
+            self.stopped = 0
+            return
+        self.stopped += 1
+        begin = self.driven
+        self.retrace(lambda: self.driven - begin >= p("reverse") * self.stopped or self.st.soc <= self.reserve)
+        if self.blind:
+            self.router.close(self.shut(leg, leg.square(leg.pos)))
+        if self.stopped % 5 == 0:
+            self.say("cannot move, waits")
+            self.rest(p("wait_h"), True)
 
     def stand(self, leg, lab):
         start = gr.to_cell(leg.g, *self.where)
@@ -306,6 +324,8 @@ class Trip:
     def look_round(self, leg, start, goal):
         x, y = leg.xy(start)
         leg.pos, leg.goal, leg.trail = start, goal, [start]
+        if self.blind:
+            return
         for a in np.arange(0.0, 360.0, 360.0 / 7):
             mix = self.light_at(self.square(x, y), a)
             leg.eyes.look(x, y, a, mix)
@@ -335,7 +355,7 @@ class Trip:
             v = np.average(rocks[idx == s], weights=m.area[a, b][idx == s])
             self.router.mark(s, BAD if v > rocky_p("too_rocky") else rt.CAREFUL if v > rocky_p("careful") else EASY)
         if end in GROUND:
-            self.router.mark(self.shut(leg, here), BAD)
+            self.router.close(self.shut(leg, here))
 
     def shut(self, leg, here):
         level = self.router.level.flat
@@ -495,7 +515,7 @@ class Trip:
         return dict(result=result, reached=self.reached, reason=self.why, hours=round(float(st.t - t0), 2),
                     driven=round(self.driven), battery_min=round(st.min_soc), battery_end=round(st.soc),
                     hits=len(self.hits), small=self.small, steep=self.steep, new_routes=st.reroutes,
-                    charges=self.charges, faults=st.faults, waits=st.waits, careful_m=round(self.careful_m),
+                    charges=self.charges, faults=st.faults, used=round(st.ledger), waits=st.waits, careful_m=round(self.careful_m),
                     shadow_m=round(self.dark_m), lamp_m=round(self.lamp_m), looks=self.looks)
 
 
