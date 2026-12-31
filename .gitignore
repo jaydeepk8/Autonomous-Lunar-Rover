@@ -13,3 +13,6 @@ results/*
 !results/illumination_hours.npy
 !results/illumination_stack.npy
 !results/mission_model.json
+web/public/data/
+web/node_modules/
+web/dist/
