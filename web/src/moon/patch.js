@@ -27,38 +27,75 @@ function indexes() {
 }
 
 export class Patch {
-  constructor(ground, pack) {
+  constructor(ground, tile) {
     this.ground = ground
-    const { data, shape: [n] } = pack.arrays.tiles
-    const at = pack.arrays.tile_at.data
-    const { size, step, unit } = pack.tile
-    this.size = size
-    this.step = step
-    this.x0 = Infinity
-    this.z0 = Infinity
-    let x1 = -Infinity
-    let z1 = -Infinity
-    const corner = []
-    for (let i = 0; i < n; i++) {
-      const x = at[3 * i]
-      const z = -(at[3 * i + 1] + size)
-      corner.push([x, z])
-      this.x0 = Math.min(this.x0, x)
-      this.z0 = Math.min(this.z0, z)
-      x1 = Math.max(x1, x + size)
-      z1 = Math.max(z1, z + size)
-    }
-    this.w = Math.round((x1 - this.x0) / size)
-    this.h = Math.round((z1 - this.z0) / size)
-    this.index = new Int32Array(this.w * this.h).fill(-1)
-    corner.forEach(([x, z], i) => { this.index[this.slot(x + size / 2, z + size / 2)] = i })
-    this.corner = corner
-    this.heights = corner.map(([x, z], i) => this.blend(x, z, data.subarray(i * N * N, (i + 1) * N * N), at[3 * i + 2], unit))
+    Object.assign(this, tile)
+    this.corner = []
+    this.raw = []
+    this.heights = []
+    this.meshes = []
+    this.x0 = this.z0 = this.w = this.h = 0
+    this.index = new Int32Array(0)
     this.material = ground.tileMaterial()
     this.group = new THREE.Group()
     this.lods = indexes()
-    this.meshes = corner.map(([x, z], i) => this.mesh(x, z, i))
-    this.cover = this.coverTexture()
+    this.cover = null
+  }
+
+  * add({ tiles: { data, shape: [n] }, tile_at: { data: at } }) {
+    const { size } = this
+    const old = this.corner.length
+    for (let i = 0; i < n; i++) {
+      this.corner.push([at[3 * i], -(at[3 * i + 1] + size)])
+      this.raw.push([data.subarray(i * N * N, (i + 1) * N * N), at[3 * i + 2]])
+    }
+    if (!n) return new Set()
+    this.lay()
+    const changed = new Set()
+    for (let i = old; i < old + n; i++) {
+      const [x, z] = this.corner[i]
+      for (let a = -1; a <= 1; a++) {
+        for (let b = -1; b <= 1; b++) {
+          const k = this.tileAt(x + size * (0.5 + b), z + size * (0.5 + a))
+          if (k >= 0) changed.add(k)
+        }
+      }
+    }
+    const fresh = new Map()
+    for (const i of changed) {
+      fresh.set(i, this.blend(...this.corner[i], ...this.raw[i]))
+      yield
+    }
+    const made = []
+    for (const i of changed) {
+      made.push([i, this.mesh(...this.corner[i], fresh.get(i), fresh)])
+      yield
+    }
+    for (const [i, m] of made) {
+      const gone = this.meshes[i]
+      if (gone) {
+        this.group.remove(gone)
+        gone.geometry.dispose()
+      }
+      this.heights[i] = fresh.get(i)
+      this.meshes[i] = m
+      this.group.add(m)
+    }
+    this.cover?.map.dispose()
+    this.cover = { map: this.coverTexture(), at: [this.x0, this.z0, 1 / (this.w * size), 1 / (this.h * size)] }
+    return changed
+  }
+
+  lay() {
+    const { corner, size } = this
+    const xs = corner.map((c) => c[0])
+    const zs = corner.map((c) => c[1])
+    this.x0 = Math.min(...xs)
+    this.z0 = Math.min(...zs)
+    this.w = Math.round((Math.max(...xs) - this.x0) / size) + 1
+    this.h = Math.round((Math.max(...zs) - this.z0) / size) + 1
+    this.index = new Int32Array(this.w * this.h).fill(-1)
+    corner.forEach(([x, z], i) => { this.index[this.slot(x + size / 2, z + size / 2)] = i })
   }
 
   slot(x, z) {
@@ -72,8 +109,8 @@ export class Patch {
     return s < 0 ? -1 : this.index[s]
   }
 
-  blend(x, z, raw, low, unit) {
-    const { size, step } = this
+  blend(x, z, raw, low) {
+    const { size, step, unit } = this
     const holes = []
     for (let a = -1; a <= 1; a++) {
       for (let b = -1; b <= 1; b++) if ((a || b) && this.tileAt(x + size * (0.5 + b), z + size * (0.5 + a)) < 0) holes.push([a, b])
@@ -96,15 +133,14 @@ export class Patch {
     return out
   }
 
-  mesh(x, z, i) {
-    const h = this.heights[i]
+  mesh(x, z, h, fresh) {
     const wide = N + 2
     const position = new Float32Array(3 * wide * wide)
     const slope = new Float32Array(2 * wide * wide)
     const { step, size } = this
     let lo = Infinity
     let hi = -Infinity
-    const read = (r, c) => (r >= 0 && c >= 0 && r < N && c < N ? h[r * N + c] : this.height(x + c * step, z + r * step) ?? this.ground.plain(x + c * step, z + r * step))
+    const read = (r, c) => (r >= 0 && c >= 0 && r < N && c < N ? h[r * N + c] : this.height(x + c * step, z + r * step, fresh) ?? this.ground.plain(x + c * step, z + r * step))
     for (let r = -1; r <= N; r++) {
       for (let c = -1; c <= N; c++) {
         const k = (r + 1) * wide + c + 1
@@ -131,7 +167,6 @@ export class Patch {
     m.position.set(x, 0, z)
     m.updateMatrixWorld()
     m.matrixAutoUpdate = false
-    this.group.add(m)
     return m
   }
 
@@ -144,10 +179,10 @@ export class Patch {
     return t
   }
 
-  height(x, z) {
+  height(x, z, fresh) {
     const i = this.tileAt(x, z)
-    if (i < 0 || !this.heights) return undefined
-    const h = this.heights[i]
+    if (i < 0) return undefined
+    const h = fresh?.get(i) ?? this.heights[i]
     if (!h) return undefined
     const c = Math.min(Math.max((x - this.corner[i][0]) / this.step, 0), N - 1.0001)
     const r = Math.min(Math.max((z - this.corner[i][1]) / this.step, 0), N - 1.0001)
@@ -162,13 +197,14 @@ export class Patch {
   show(on) {
     const { cover, coverAt, coverOn } = this.ground.shared
     this.group.visible = on
-    coverOn.value = on ? 1 : 0
-    cover.value = this.cover
-    coverAt.value.set(this.x0, this.z0, 1 / (this.w * this.size), 1 / (this.h * this.size))
+    coverOn.value = on && this.cover ? 1 : 0
+    if (!this.cover) return
+    cover.value = this.cover.map
+    coverAt.value.set(...this.cover.at)
   }
 
   update(camera) {
-    for (const m of this.meshes) {
+    for (const m of this.group.children) {
       const d = m.geometry.boundingSphere
       const far = Math.hypot(m.position.x + d.center.x - camera.position.x, d.center.y - camera.position.y, m.position.z + d.center.z - camera.position.z) - 28
       const k = FAR.findIndex((v) => far < v)
@@ -178,8 +214,8 @@ export class Patch {
   }
 
   dispose() {
-    this.meshes.forEach((m) => m.geometry.dispose())
-    this.cover.dispose()
+    this.group.children.forEach((m) => m.geometry.dispose())
+    this.cover?.map.dispose()
     this.ground.forget([this.material])
     this.ground.shared.coverOn.value = 0
   }

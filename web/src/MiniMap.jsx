@@ -8,20 +8,19 @@ export default function MiniMap({ drive, now, start, target, onOpen }) {
 
   const area = useMemo(() => {
     let [ax, bx, az, bz] = [Math.min(start.x, target.x), Math.max(start.x, target.x), Math.min(start.z, target.z), Math.max(start.z, target.z)]
-    for (let i = 0; i < drive.n; i++) {
-      ax = Math.min(ax, drive.x[i]); bx = Math.max(bx, drive.x[i]); az = Math.min(az, drive.z[i]); bz = Math.max(bz, drive.z[i])
+    for (const [x, z] of drive.line()) {
+      ax = Math.min(ax, x); bx = Math.max(bx, x); az = Math.min(az, z); bz = Math.max(bz, z)
     }
     const wide = Math.max(bx - ax, bz - az, 160) * 1.28
     return { x: (ax + bx - wide) / 2, z: (az + bz - wide) / 2, wide }
-  }, [drive, start, target])
+  }, [drive, drive.n, start.x, start.z, target.x, target.z])
 
   const line = useMemo(() => {
     const step = Math.max(Math.ceil(drive.n / DOTS), 1)
     const out = []
     for (let i = 0; i < drive.n; i += step) out.push([drive.x[i], drive.z[i], drive.show[i]])
-    out.push([drive.x[drive.n - 1], drive.z[drive.n - 1], drive.show[drive.n - 1]])
-    return out
-  }, [drive])
+    return out.concat(drive.line().slice(drive.n - 1))
+  }, [drive, drive.n])
 
   useEffect(() => {
     const c = canvas.current

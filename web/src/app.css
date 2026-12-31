@@ -88,6 +88,26 @@ footer.drive { row-gap: 14px; }
 .mini span { position: absolute; left: 9px; bottom: 7px; padding-bottom: 2px; border-bottom: 2px solid #fff; font-size: 12px; line-height: 1.1; text-align: left; white-space: nowrap; text-shadow: 0 0 4px #000, 0 0 2px #000; }
 .home { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); padding: 11px 26px; border-radius: 7px; background: var(--sun); color: #1c1813; font-size: 18px; font-weight: 640; box-shadow: 0 4px 22px rgb(0 0 0 / 0.5); }
 .home:hover { background: #fff; }
+.card { position: absolute; left: 50%; bottom: 122px; transform: translateX(-50%); display: flex; align-items: center; gap: 22px; width: max-content; max-width: min(680px, calc(100vw - 40px)); padding: 13px 16px 13px 20px; border-radius: 8px; background: rgb(17 16 15 / 0.86); backdrop-filter: blur(18px); font-size: 16px; font-variant-numeric: tabular-nums; }
+.card:has([type='range']) { bottom: 142px; }
+.card b { font-weight: 640; color: var(--sun); }
+.card code { display: block; margin-top: 7px; font-size: 14px; color: var(--sun); user-select: all; }
+.card > div { display: flex; gap: 6px; flex: none; }
+.card button { padding: 8px 15px; border-radius: 6px; font-weight: 560; }
+.card button:hover { background: rgb(255 246 230 / 0.12); }
+.card .go { background: var(--sun); color: #1c1813; font-weight: 640; }
+.card .go:hover { background: #fff; }
+.card .go:disabled { opacity: 0.45; cursor: default; }
+.card label { display: grid; gap: 7px; min-width: 270px; }
+.card input { width: 100%; accent-color: var(--sun); cursor: pointer; }
+
+.end-card { left: 28px; top: 96px; bottom: auto; transform: none; display: grid; gap: 13px; padding: 17px 22px 15px; }
+.end-card h2 { font-size: 19px; font-weight: 640; }
+.end-card dl { display: flex; gap: 30px; }
+.end-card dt { font-size: 13px; color: var(--dim); }
+.end-card dd { margin: 0; font-weight: 640; }
+.end-card .acts { margin: 2px 0 0 -2px; }
+
 .pick { grid-column: 1 / -1; display: flex; gap: 4px; justify-content: center; }
 .pick button { padding: 5px 13px; border-radius: 5px; color: var(--dim); }
 .pick button:hover { color: var(--text); background: rgb(255 246 230 / 0.1); }
@@ -124,5 +144,8 @@ footer.drive { row-gap: 14px; }
   .mini { right: 12px; bottom: 128px; width: 112px; }
   .home { bottom: 134px; font-size: 16px; padding: 9px 20px; }
   .pick button { padding: 5px 8px; font-size: 13px; }
+  .end-card { left: 12px; top: 126px; width: calc(100vw - 24px); padding: 14px 16px; }
+  .end-card dl { flex-wrap: wrap; gap: 8px 20px; }
+  .end-card .acts button { padding: 8px 10px; font-size: 14px; }
   .pick .speed { margin-left: 4px; min-width: 0; }
 }

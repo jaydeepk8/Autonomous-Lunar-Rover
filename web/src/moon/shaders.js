@@ -215,6 +215,7 @@ uniform sampler2D slopeMap;
 #endif
 uniform float showNever;
 uniform float showSteep;
+uniform float showPlaces;
 uniform sampler2D marks;
 uniform float edge;
 uniform highp sampler2D cover;
@@ -291,7 +292,7 @@ void main() {
   vec3 color = dust * dustLight(vPos, N, V, L, open, 0.055);
 
 #ifndef AROUND
-  vec2 tag = texture(marks, (p - horizonAt.xy) * horizonAt.zw).rg;
+  vec3 tag = texture(marks, (p - horizonAt.xy) * horizonAt.zw).rgb;
   float line = fwidth(tag.x) * 0.9 + 0.02;
   float never = smoothstep(0.5 - line, 0.5 + line, tag.x);
   float rim = never * (1.0 - smoothstep(0.5 + line, 0.5 + line * 3.0, tag.x));
@@ -300,6 +301,10 @@ void main() {
   float cannot = smoothstep(0.5 - fwidth(tag.y), 0.5 + fwidth(tag.y), tag.y);
   float stripe = smoothstep(0.35, 0.5, abs(fract((p.x + p.y) / max(pixel * 11.0, 1.0)) - 0.5) * 2.0);
   color = mix(color, color * vec3(1.25, 0.62, 0.45) + vec3(0.050, 0.011, 0.004) * (0.5 + stripe), showSteep * cannot * 0.85);
+  float can = smoothstep(0.5 - fwidth(tag.z), 0.5 + fwidth(tag.z), tag.z);
+  color = mix(color, mix(color * 0.30, color * vec3(1.32, 1.12, 0.80), can), showPlaces);
+#else
+  color *= 1.0 - 0.7 * showPlaces;
 #endif
   gl_FragColor = vec4(color, 1.0);
 }`

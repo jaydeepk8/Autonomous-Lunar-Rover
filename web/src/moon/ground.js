@@ -66,7 +66,7 @@ function horizonTexture({ data, shape: [n, h, w] }, { low, step }) {
   return t
 }
 
-function marksTexture(never, drivable, [h, w]) {
+export function marksTexture(never, drivable, [h, w]) {
   const out = new Uint8Array(4 * w * h)
   for (let i = 0; i < w * h; i++) {
     out[4 * i] = never[i] * 255
@@ -216,7 +216,7 @@ export class Ground {
     this.shared = {
       mapMiddle: { value: new THREE.Vector2(...site.middle) }, moonRadius: { value: site.moon_radius },
       disc: { value: site.disc }, sun: { value: new THREE.Vector2() }, sunPower: { value: 1.75 }, bright: { value: 0 },
-      showNever: { value: 0 }, showSteep: { value: 0 }, edge: { value: this.half - 1 },
+      showNever: { value: 0 }, showSteep: { value: 0 }, showPlaces: { value: 0 }, edge: { value: this.half - 1 },
       marks: { value: marksTexture(light.never, drivable.data, drivable.shape) },
       cover: { value: null }, coverAt: { value: new THREE.Vector4() }, coverOn: { value: 0 },
       sunDepth: { value: null }, sunView: { value: new THREE.Matrix4() }, sunDepthOn: { value: 0 },

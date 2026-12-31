@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react'
 
-export const SPEEDS = [0.25, 1, 3]
+export const SPEEDS = [0.05, 0.25, 1, 3]
 const REAL = 20
 
 const NAMES = {
@@ -10,7 +10,7 @@ const NAMES = {
   'sun moved': 'The Sun moved, plans again', stuck: 'No way through, plans again', 'in sunlight': 'In sunlight',
   'goes home on the old path': 'Drives back on its own path', 'goes home on a new path': 'Drives back on a new path',
   'fault, waits here': 'Fault, stops for repair', 'fault, drives to sunlight': 'Fault, drives to sunlight for repair', fault: 'Fault',
-  'gives up the target': 'Gives up the target', done: 'Trip done, back in sunlight', 'home without the target': 'Back in sunlight, without the target',
+  'gives up the target': 'Gives up the target', 'leaves the target': 'Leaves the target', done: 'Trip done, back in sunlight', 'home without the target': 'Back in sunlight, without the target',
   lost: 'Battery empty, rover lost', 'sunlight is gone': 'The sunlight is gone, plans again', 'headlights failed': 'Headlights failed',
 }
 
@@ -42,7 +42,7 @@ export default function Player({ drive, info, now, playing, speed, mode, full, f
       if (kind) out.push({ at: drive.secondsAt(e.t), kind, name: say(e.event) })
     }
     return out
-  }, [drive, info])
+  }, [drive, drive.n, info])
 
   useEffect(() => {
     const c = canvas.current

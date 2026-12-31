@@ -54,8 +54,10 @@ export class Engine {
 
     this.hour = 0
     this.drive = null
+    this.work = []
     this.mode = 'map'
     this.onDrive = null
+    this.onGrow = null
     this.bright = this.brightWant = 0
     this.awake = 10
     this.labels = []
@@ -128,6 +130,22 @@ export class Engine {
     this.wake()
   }
 
+  setPlaces(mask) {
+    const { shared, site } = this.ground
+    shared.showPlaces.value = mask ? 1 : 0
+    if (mask) {
+      const { data } = shared.marks.value.image
+      for (let i = 0; i < site.cells[0] * site.cells[1]; i++) data[4 * i + 2] = mask[i] * 255
+      shared.marks.value.needsUpdate = true
+    }
+    this.wake()
+  }
+
+  showPlan(points) {
+    this.path.show(points)
+    this.wake()
+  }
+
   setLook({ bright, never, steep }) {
     this.brightWant = bright ? 1 : 0
     this.ground.shared.showNever.value = never ? 1 : 0
@@ -137,8 +155,8 @@ export class Engine {
 
   startDrive(pack, seconds = 0) {
     this.stopDrive()
-    this.path.show(pack.arrays.track)
     this.drive = new Drive(this.ground, pack, this.level)
+    this.path.show(this.drive.line())
     this.scene.add(this.drive.group)
     this.first = pack.hour
     this.play = false
@@ -146,7 +164,23 @@ export class Engine {
     this.seek(seconds)
   }
 
+  growDrive(part) {
+    if (this.drive) this.work.push(this.drive.grow(part))
+  }
+
+  build() {
+    const end = performance.now() + 4
+    while (this.work.length && performance.now() < end) {
+      if (!this.work[0].next().done) continue
+      this.work.shift()
+      this.path.show(this.drive.line())
+      this.wake()
+      this.onGrow?.()
+    }
+  }
+
   stopDrive() {
+    this.work = []
     this.setMode('map')
     this.path.show(null)
     if (!this.drive) return
@@ -286,7 +320,7 @@ export class Engine {
     const c = Math.min(Math.max(Math.round((p.x - site.x0) / site.cell), 0), site.cells[1] - 1)
     const r = Math.min(Math.max(Math.round((p.z + site.y0) / site.cell), 0), site.cells[0] - 1)
     return {
-      height: this.ground.height(p.x, p.z), slope: this.ground.slope(p.x, p.z),
+      cell: r * site.cells[1] + c, height: this.ground.height(p.x, p.z), slope: this.ground.slope(p.x, p.z),
       lit: this.light.share(r, c, this.light.at(this.hour)) > 0, never: this.light.never[r * site.cells[1] + c] === 1,
     }
   }
@@ -329,6 +363,7 @@ export class Engine {
     this.running = requestAnimationFrame(this.frame)
     const dt = Math.min((now - this.clock) / 1000, 0.1)
     this.clock = now
+    if (this.work.length) this.build()
     if (this.play && this.drive) {
       const from = this.drive.now.seconds
       const { goal } = this.drive
@@ -336,7 +371,8 @@ export class Engine {
       const wait = goal !== null && from < goal - 1e-6 && next >= goal
       if (wait) next = goal
       this.moveRover(next, dt)
-      if (wait || next >= this.drive.seconds) {
+      const more = this.drive.pack.live && (!this.drive.pack.done || this.work.length)
+      if (wait || (next >= this.drive.seconds && !more)) {
         this.play = false
         this.onEnd?.()
       }

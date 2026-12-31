@@ -17,20 +17,55 @@ export class Drive {
   constructor(ground, pack, level) {
     this.ground = ground
     this.pack = pack
-    this.patch = new Patch(ground, pack)
+    this.patch = new Patch(ground, pack.tile)
     ground.patch = this.patch
-    this.rocks = new Rocks(ground, pack, level)
+    this.rocks = new Rocks(ground, level)
     this.rover = new Rover(ground)
     this.shadows = new Shadows(ground, level)
     this.group = new THREE.Group()
-    this.readTrack(pack.arrays.track)
-    this.prints = this.makePrints()
+    this.prints = new THREE.Group()
+    this.printMaterial = ground.dress(printVertex, printFragment, { done: { value: 0 } }, {}, {
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    })
     this.group.add(this.patch.group, this.rocks.group, this.rover.group, this.prints)
-    this.shown = -1
+    this.rows = []
+    this.printed = 0
+    this.rest = []
+    for (const part of pack.parts ?? [pack.arrays]) this.finish(this.grow(part))
     this.now = this.at(0)
   }
 
-  readTrack({ data, shape: [n, k] }) {
+  finish(steps) {
+    while (!steps.next().done);
+  }
+
+  * grow(part) {
+    const old = this.rocks.n
+    const changed = yield* this.patch.add(part)
+    if (old) this.rocks.settle(this.patch, changed, old)
+    this.rocks.add(part.rocks, this.pack.real_rocks ?? part.rocks.shape[0])
+    yield
+    this.readTrack(part.track)
+    if (part.target) this.goal = this.pack.goal = this.seconds
+    this.prints.add(this.makePrints())
+    this.rest = part.rest ?? []
+  }
+
+  line() {
+    const out = Array.from({ length: this.n }, (_, i) => [this.x[i], this.z[i], this.show[i]])
+    return out.concat(this.rest.map(([x, z]) => [x, z, Infinity]))
+  }
+
+  readTrack(track) {
+    const k = track.shape[1]
+    this.rows.push(track.data)
+    const n = this.rows.reduce((s, v) => s + v.length, 0) / k
+    if (this.rows.length > 1) {
+      const all = new Float32Array(n * k)
+      this.rows.reduce((at, v) => { all.set(v, at); return at + v.length }, 0)
+      this.rows = [all]
+    }
+    const [data] = this.rows
     const rows = this.pack.columns
     const col = (name) => rows.indexOf(name)
     const read = (name, sign = 1) => Float64Array.from({ length: n }, (_, i) => sign * data[i * k + col(name)])
@@ -83,7 +118,7 @@ export class Drive {
     }
     this.seconds = this.show[n - 1]
     const reached = this.pack.log.find((e) => e.event === 'target')
-    this.goal = reached ? this.secondsAt(reached.t) : null
+    this.goal = this.pack.live ? this.pack.goal ?? null : reached ? this.secondsAt(reached.t) : null
     this.scale = this.metres[n - 1] > 0 ? this.pack.out.driven / this.metres[n - 1] : 1
   }
 
@@ -120,8 +155,8 @@ export class Drive {
 
   makePrints() {
     const { ground } = this
-    const keep = [0]
-    for (let i = 1; i < this.n; i++) if (this.metres[i] - this.metres[keep.at(-1)] > 0.24) keep.push(i)
+    const keep = [this.printed]
+    for (let i = this.printed + 1; i < this.n; i++) if (this.metres[i] - this.metres[keep.at(-1)] > 0.24) keep.push(i)
     const pts = []
     keep.forEach((i, q) => {
       const next = keep[q + 1]
@@ -133,8 +168,11 @@ export class Drive {
           this.way[i] + turnBy(this.way[i], this.way[next]) * f, this.metres[i] + (this.metres[next] - this.metres[i]) * f])
       }
     })
-    const n = Math.max(pts.length, 2)
-    while (pts.length < 2) pts.push([this.x[0], this.z[0], this.way[0], 0])
+    const end = keep.at(-1)
+    this.printed = end
+    while (pts.length < 2) pts.push([this.x[end], this.z[end], this.way[end], this.metres[end]])
+    if (pts.length > 2 || keep.length > 1) pts.push([this.x[end], this.z[end], this.way[end], this.metres[end]])
+    const n = pts.length
     const position = new Float32Array(n * 6 * 3)
     const slope = new Float32Array(n * 6 * 2)
     const way = new Float32Array(n * 6 * 2)
@@ -172,9 +210,6 @@ export class Drive {
     g.setAttribute('along', new THREE.BufferAttribute(along, 1))
     g.setAttribute('side', new THREE.BufferAttribute(side, 1))
     g.setIndex(index)
-    this.printMaterial = ground.dress(printVertex, printFragment, { done: { value: 0 } }, {}, {
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
-    })
     const m = new THREE.Mesh(g, this.printMaterial)
     m.frustumCulled = false
     m.renderOrder = 1
@@ -220,7 +255,7 @@ export class Drive {
     this.rocks.dispose(this.ground)
     this.rover.dispose()
     this.shadows.dispose()
-    this.prints.geometry.dispose()
+    this.prints.children.forEach((m) => m.geometry.dispose())
     this.ground.forget([this.printMaterial])
   }
 }

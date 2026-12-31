@@ -43,27 +43,15 @@ function boulder(seed, detail) {
 }
 
 export class Rocks {
-  constructor(ground, pack, level) {
+  constructor(ground, level) {
+    this.ground = ground
     this.most = MOST[level]
-    const { data } = pack.arrays.rocks
-    const n = pack.real_rocks
-    this.n = n
-    this.at = new Float32Array(3 * n)
-    this.size = new Float32Array(3 * n)
-    this.turn = new Float32Array(4 * n)
-    this.kind = new Uint8Array(n)
-    const random = dice(4711)
-    const q = new THREE.Quaternion()
-    const e = new THREE.Euler()
-    for (let i = 0; i < n; i++) {
-      const [x, y, D, h] = data.subarray(4 * i, 4 * i + 4)
-      const tall = Math.max(h, 0.03)
-      this.at.set([x, ground.height(x, -y) + tall * 0.5 - tall * 0.12, -y], 3 * i)
-      this.size.set([D, tall * 1.24, random() * 50], 3 * i)
-      e.set((random() - 0.5) * 0.25, random() * 6.283, (random() - 0.5) * 0.25)
-      q.setFromEuler(e).toArray(this.turn, 4 * i)
-      this.kind[i] = Math.floor(random() * KINDS)
-    }
+    this.n = 0
+    this.at = new Float32Array(0)
+    this.size = new Float32Array(0)
+    this.turn = new Float32Array(0)
+    this.kind = new Uint8Array(0)
+    this.random = dice(4711)
     this.material = ground.dress(rockVertex, rockFragment)
     this.group = new THREE.Group()
     this.sets = []
@@ -86,6 +74,40 @@ export class Rocks {
       }
     }
     this.last = new THREE.Vector3(Infinity, 0, 0)
+  }
+
+  add({ data }, n) {
+    const { random } = this
+    const all = this.n + n
+    if (all > this.kind.length) {
+      const room = Math.max(all, this.n ? 2 * this.n : 0)
+      for (const [name, w] of [['at', 3], ['size', 3], ['turn', 4], ['kind', 1]]) {
+        const old = this[name]
+        this[name] = new old.constructor(room * w)
+        this[name].set(old)
+      }
+    }
+    const q = new THREE.Quaternion()
+    const e = new THREE.Euler()
+    for (let j = 0; j < n; j++) {
+      const i = this.n + j
+      const [x, y, D, h] = data.subarray(4 * j, 4 * j + 4)
+      const tall = Math.max(h, 0.03)
+      this.at.set([x, this.ground.height(x, -y) + tall * 0.38, -y], 3 * i)
+      this.size.set([D, tall * 1.24, random() * 50], 3 * i)
+      e.set((random() - 0.5) * 0.25, random() * 6.283, (random() - 0.5) * 0.25)
+      q.setFromEuler(e).toArray(this.turn, 4 * i)
+      this.kind[i] = Math.floor(random() * KINDS)
+    }
+    this.n = all
+    this.last.setX(Infinity)
+  }
+
+  settle(patch, changed, n) {
+    for (let i = 0; i < n; i++) {
+      const [x, , z] = this.at.subarray(3 * i, 3 * i + 3)
+      if (changed.has(patch.tileAt(x, z))) this.at[3 * i + 1] = this.ground.height(x, z) + (this.size[3 * i + 1] / 1.24) * 0.38
+    }
   }
 
   update(camera) {

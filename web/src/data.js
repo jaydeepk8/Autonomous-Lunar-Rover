@@ -25,14 +25,23 @@ async function json(url) {
   return res.json()
 }
 
+export function unpack(list, buffer, from) {
+  const arrays = {}
+  for (const [key, a] of Object.entries(list)) {
+    const size = a.shape.reduce((x, y) => x * y, 1)
+    arrays[key] = { data: new KINDS[a.type](buffer, from + a.offset, size), shape: a.shape }
+  }
+  return arrays
+}
+
+export function cellAt(site, i) {
+  const r = Math.floor(i / site.cells[1])
+  return { x: site.x0 + (i % site.cells[1]) * site.cell, z: -(site.y0 - r * site.cell) }
+}
+
 export async function loadPack(name, onPart) {
   const [info, buffer] = await Promise.all([json(`/data/${name}.json`), bytes(`/data/${name}.bin`, onPart)])
-  const arrays = {}
-  for (const [key, a] of Object.entries(info.arrays)) {
-    const size = a.shape.reduce((x, y) => x * y, 1)
-    arrays[key] = { data: new KINDS[a.type](buffer, a.offset, size), shape: a.shape }
-  }
-  return { ...info, arrays }
+  return { ...info, arrays: unpack(info.arrays, buffer, 0) }
 }
 
 export async function loadSite(fine, onPart) {

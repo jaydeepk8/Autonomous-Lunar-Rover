@@ -27,20 +27,17 @@ export class Path {
     return new LineMaterial({ color: GOLD, worldUnits: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, ...more })
   }
 
-  show(track) {
-    const visible = Boolean(track)
+  show(points) {
+    const visible = Boolean(points?.length)
     this.lines.forEach((l) => { l.visible = visible })
-    if (!track) return
-    const { data, shape: [n, k] } = track
+    if (!visible) return
     const out = []
     let last = null
-    for (let i = 0; i < n; i++) {
-      const x = data[i * k + 1]
-      const z = -data[i * k + 2]
-      if (last && i < n - 1 && Math.hypot(x - last[0], z - last[1]) < STEP) continue
+    points.forEach(([x, z], i) => {
+      if (last && i < points.length - 1 && Math.hypot(x - last[0], z - last[1]) < STEP) return
       out.push(x, this.ground.y(x, z) + 1.6, z)
       last = [x, z]
-    }
+    })
     if (out.length < 6) out.push(out[0] + 0.1, out[1], out[2])
     this.lines.forEach((l) => {
       l.geometry.dispose()
