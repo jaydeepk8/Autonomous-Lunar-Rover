@@ -9,6 +9,7 @@ import time
 import numpy as np
 
 import test_drives as td
+from trip import show
 from export import OUT, SAME, middle
 from live import Planner
 
@@ -43,18 +44,22 @@ def watch(planner, hours=0.0):
             return part["out"], np.concatenate(rows), tiles, waits, n, first, time.time() - t0
 
 
-def onward(planner):
+def onward(planner, events=False):
     # a second target from the place where the first trip ended
     old = planner.trip
     old.name, stood, had, rocks = "old", old.where, old.st.soc, set(old.tiles)
     r = planner.stay()
     battery, need, ok, _ = planner.onward(r["hour"])
-    for cell in np.flatnonzero(ok)[np.argsort(need[ok])][::max(int(ok.sum()) // 40, 1)]:
+    cells = np.flatnonzero(ok)
+    far = np.array([math.dist(old.centre(c), stood) for c in cells])
+    order = need[cells] if events else np.where(far > 250.0, far, np.inf)
+    for cell in cells[np.argsort(order)][::max(len(cells) // 40, 1) if events else 1]:
         found = planner.check_onward(int(cell), r["hour"])
         if found["ok"] and found["metres"] > 300.0:
             break
     else:
         return print("  next target  nothing in reach from there") or True
+    print(f"  next target  {math.dist(old.centre(cell), stood):.0f} m away, the way there is {found['metres']:.0f} m", flush=True)
     planner.begin(int(cell), found["start"], r["hour"], luck=1, onward=True)
     t = planner.trip
     out, rows, tiles, *_ = watch(planner)
@@ -64,6 +69,8 @@ def onward(planner):
     print(f"  next target  charged {had:.0f} to {battery:.0f} Wh in {r['hour'] - r['begin']:.1f} h, then {out['result']}, {out['driven']} m, "
           f"{out['hits']} hits, starts {jump:.2f} m from where it stood, {len(rocks & set(map(tuple, t.tiles)))} ground tiles seen before"
           + ("" if good else "   WRONG"), flush=True)
+    if events:
+        show(t, out)
     return good
 
 
@@ -71,12 +78,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--trips", type=int, nargs="*", default=None)
     ap.add_argument("--out", default=OUT)
+    ap.add_argument("--next", type=int, default=None, help="only the next target after this trip, with all its events")
     a = ap.parse_args()
     trips, good = a.trips, True
     if trips is None:
         with open(os.path.join(a.out, "trips.json")) as f:
             trips = [c["trip"] for c in json.load(f)][:4]
     planner = Planner()
+    if a.next is not None:
+        ride(planner, a.next, 1.0)
+        onward(planner, True)
+        planner.end()
+        return
     stay = None
     for i in trips:
         with open(os.path.join(a.out, f"trip_{i:02d}.json")) as f:
