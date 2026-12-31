@@ -7,18 +7,22 @@ import math
 import os
 import time
 import numpy as np
+from scipy.ndimage import distance_transform_edt
 from scipy.spatial import cKDTree
 
 import ground as gr
 import test_drives as td
 import trip as tr
 from eyes import BLOCKED, CAUTION, SUSPECT, UNKNOWN
+import horizon_field as hf
 from horizon_field import DISC_RADIUS_DEG, R_MOON
 from planner import budget_Wh
 from sun_geometry import SYNODIC_HOURS, sun_position
 
 OUT = "web/public/data"
-SITE_STEP = 20.0     # m
+SITE_STEP = 5.0      # m
+AROUND = 2, 6         # 40 m squares per point of the ground and of the sunlight around the site
+FADE = 2500.0        # m
 NEAR_STEP = 5.0      # m
 NEAR_EDGE = 400.0    # m
 FINE_STEP = 0.5      # m
@@ -56,8 +60,8 @@ class Pack:
 def fill(z):
     bad = ~np.isfinite(z)
     if bad.any():
-        good = np.argwhere(~bad)
-        z[bad] = z[tuple(good[cKDTree(good).query(np.argwhere(bad))[1]].T)]
+        r, c = distance_transform_edt(bad, return_distances=False, return_indices=True)
+        z[bad] = z[r[bad], c[bad]]
     return z
 
 
@@ -84,30 +88,70 @@ def share_of_sun(e, H, az):
     return np.clip((e + DISC_RADIUS_DEG - top) / (2.0 * DISC_RADIUS_DEG), 0.0, 1.0)
 
 
+def coarse(z, k):
+    h, w = (n // k for n in z.shape)
+    return z[:h * k, :w * k].reshape(h, k, w, k).mean(axis=(1, 3))
+
+
+def around(w, z, pack):
+    dem, res, r0, r1, c0, c1 = hf.load_dem()[:6]
+    dem = fill(np.array(dem, dtype=float))
+    inside = coarse(z.astype(float), int(round(res / SITE_STEP)))
+    gap = inside - dem[r0:r1, c0:c1]
+    r, c = np.arange(dem.shape[0]) - r0, np.arange(dem.shape[1]) - c0
+    a, b = np.clip(r, 0, r1 - r0 - 1), np.clip(c, 0, c1 - c0 - 1)
+    far = np.hypot((r - a)[:, None], (c - b)[None, :]) * res
+    dem += gap[np.ix_(a, b)] * np.clip(1.0 - far / FADE, 0.0, 1.0)
+
+    def place(k):
+        middle_of = (k - 1) / 2.0
+        return dict(step=k * res, x0=w.xs[0] + (middle_of - c0) * res, y0=w.ys[0] - (middle_of - r0) * res)
+    k, m = AROUND
+    pack.add("around", coarse(dem, k))
+    low = coarse(dem, m)
+    H = hf.horizon_field(low, m * res, 0, low.shape[0], 0, low.shape[1], w.H.shape[2], 30000.0)
+    return dem, H, place(1), place(k), place(m)
+
+
+def small(H):
+    lo, hi = float(H.min()), float(H.max())
+    step = (hi - lo) / 65535.0
+    return np.rint((np.moveaxis(H, 2, 0).astype(float) - lo) / step).astype(np.uint16), dict(low=lo, step=step)
+
+
 def site(w, base):
     pack, (mx, my) = Pack(), middle(w)
     cell = w.xs[1] - w.xs[0]
     k = int(round(cell / SITE_STEP))
     x0, y0 = w.xs[0] - (cell - SITE_STEP) / 2, w.ys[0] + (cell - SITE_STEP) / 2
     z = fill(base(x0, y0, SITE_STEP, (w.shape[0] * k, w.shape[1] * k)))
-    pack.add("height", z)
+    pack.add("height", coarse(z, 2))
+    dem, wide, best_at, ground_at, light_at = around(w, z, pack)
+    fine = Pack()
+    fine.add("height", z)
+    fine.add("around", dem)
+    extra = fine.write(f"{OUT}/ground", dict(height_at=dict(step=SITE_STEP, x0=x0 - mx, y0=y0 - my),
+                                             around_at=dict(best_at, x0=best_at["x0"] - mx, y0=best_at["y0"] - my)))
 
     hours = np.arange(0.0, SYNODIC_HOURS + 1.0)
     el, az = sun_position(hours)
-    lo, hi = float(w.H.min()), float(w.H.max())
-    step = (hi - lo) / 65535.0
-    H = np.rint((np.moveaxis(w.H, 2, 0).astype(float) - lo) / step).astype(np.uint16)
+    H, scale = small(w.H)
     pack.add("horizon", H, "u2")
+    wide, wide_scale = small(wide)
+    pack.add("around_horizon", wide, "u2")
     pack.add("sun", np.stack([el, az], axis=1))
     pack.add("drivable", w.passable, "u1")
 
     info = dict(middle=[mx, my], cell=cell, cells=list(w.shape), x0=w.xs[0] - mx, y0=w.ys[0] - my,
-                height=dict(step=SITE_STEP, x0=x0 - mx, y0=y0 - my), horizon=dict(low=lo, step=step),
+                height=dict(step=2 * SITE_STEP, x0=x0 + SITE_STEP / 2 - mx, y0=y0 - SITE_STEP / 2 - my), horizon=scale,
+                around=dict(ground_at, x0=ground_at["x0"] - mx, y0=ground_at["y0"] - my),
+                around_horizon=dict(light_at, x0=light_at["x0"] - mx, y0=light_at["y0"] - my,
+                                    low=wide_scale["low"], scale=wide_scale["step"]),
                 disc=DISC_RADIUS_DEG, moon_radius=R_MOON, month=SYNODIC_HOURS, battery=w.cap, reserve=w.floor,
                 budget=w.cap - budget_Wh())
-    size = pack.write(f"{OUT}/site", info)
+    size = pack.write(f"{OUT}/site", info) + extra
 
-    back = np.moveaxis(H, 0, 2) * step + lo
+    back = np.moveaxis(H, 0, 2) * scale["step"] + scale["low"]
     wrong, off = [], []
     for h in np.arange(5.0, SYNODIC_HOURS, 79.0):
         a, b = w.sun(h)
@@ -355,12 +399,15 @@ def main():
     global OUT
     ap = argparse.ArgumentParser()
     ap.add_argument("--trips", type=int, nargs="*", default=None, help="numbers of the test drives to export")
+    ap.add_argument("--site", action="store_true", help="only the ground and the sunlight, keeps the trips")
     ap.add_argument("--out", default=OUT)
     a = ap.parse_args()
     OUT = a.out
     os.makedirs(OUT, exist_ok=True)
     td.init_worker()
     PLACE.update(td._W)
+    if a.site:
+        sys.exit(0 if site(PLACE["world"], PLACE["base"]) else "  SOMETHING IS WRONG, see above")
     saved = td.load()
     trips = choose(saved) if a.trips is None else a.trips
     if not trips:
