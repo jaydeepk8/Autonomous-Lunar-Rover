@@ -32,10 +32,14 @@ PARAMS = {
                      source="the old path is taken home up to this many times the cost of a new one; on 11 test trips "
                             "new ground needed about 1.3 times more than expected"),
     "old_near": dict(value=10.0, unit="m", tag="assumed", source="the rover counts as on the old path when this close"),
+    "push_after": dict(value=2, unit="-", tag="assumed", source="times stuck while creeping, then it pushes slowly over the rocks"),
+    "push": dict(value=40.0, unit="-", tag="assumed", source="cost of a cell on a rock then, every rock still counts as a hit"),
     "back_most": dict(value=80.0, unit="m", tag="assumed", source="never backs out further than this"),
     "charge_to": dict(value=0.995, unit="-", tag="assumed", source="share of the battery at which it drives on"),
     "sleep_first": dict(value=1.0, unit="-", tag="assumed",
                         source="sleeps until the Sun comes closer if that needs less than this share of the drive now"),
+    "sleep_share": dict(value=0.6, unit="-", tag="assumed", sweep=(0.3, 0.9),
+                        source="share of the battery it may use to sleep through a dark time, the rest is for faults"),
     "nap_from": dict(value=500.0, unit="Wh", tag="assumed", source="shorter ways home are driven at once"),
     "charges_max": dict(value=3, unit="-", tag="assumed", source="then the target is given up"),
     "tries_max": dict(value=8, unit="-", tag="assumed", source="new routes without getting closer_m closer, then the target is given up"),
@@ -74,6 +78,12 @@ class Leg(Drive):
             ok = (r >= 0) & (c >= 0) & (r < self.sure.shape[0]) & (c < self.sure.shape[1])
             self.sure[r[ok], c[ok]] = True
             self.sure = binary_dilation(self.sure, np.ones((3, 3)))
+
+    def costs(self, window):
+        out = super().costs(window)
+        if self.trip.creeping and self.trip.stopped >= p("push_after"):
+            out[np.isinf(out) & ~self.outside[window]] = p("push")
+        return out
 
     def square(self, cell):
         return self.trip.square(*self.xy(cell))
@@ -171,6 +181,20 @@ class Trip:
     def stays_lit(self, idx):
         return self.router.sun_at(idx, self.hour(), rt.p("stay_h"))
 
+    def safe_here(self, idx):
+        # sunlight that lasts, or comes back before the battery runs out asleep
+        if self.stays_lit(idx):
+            return True
+        asleep = int((self.st.soc - self.reserve) * p("sleep_share") / load_p("P_hibernate"))
+        lit = self.power_ahead(idx, np.arange(0.0, asleep + 12.0))[:, 0] >= charge_power()
+        if lit.all():
+            return True
+        if asleep < 1 or not lit[0]:
+            return False
+        dark = int(np.argmin(lit))
+        back = np.flatnonzero(lit[dark:dark + asleep + 1])
+        return bool(back.size and lit[dark + back[0]:dark + back[0] + 3].all())
+
     def fill(self, cells, battery, arrive=0.0):
         # battery reached before the shadow comes, and the level that counts as charged
         w, step = self.w, 1.0
@@ -240,7 +264,7 @@ class Trip:
             self.recent = []
             return "too many hits"
         idx = leg.square(leg.pos)
-        if self.aim == "sun" and self.w.charging(idx, st.t) and (self.passing or self.stays_lit(idx)):
+        if self.aim == "sun" and self.w.charging(idx, st.t) and (self.passing or self.safe_here(idx)):
             return "sunlight"
         if self.creeping:
             return None
@@ -578,12 +602,15 @@ class Trip:
         self.creeping = False
         return end
 
+    def progress(self):
+        return self.st.t, self.driven, self.want, int(self.router.closed.sum())
+
     def step(self):
         w, st = self.w, self.st
         here = self.square(*self.where)
         if self.want is None:
             if w.charging(here, st.t):
-                if self.stays_lit(here):
+                if self.safe_here(here):
                     return "home"
                 if not self.lamps or not self.router.way_home(here, self.hour(), st.soc, self.reserve)["stays"]:
                     return "home"
@@ -631,9 +658,9 @@ class Trip:
         self.say("depart")
         result, idle = None, 0
         while result is None:
-            was = st.t, self.driven
+            was = self.progress()
             end = self.step()
-            idle = idle + 1 if (st.t, self.driven) == was else 0
+            idle = idle + 1 if self.progress() == was else 0
             if end == "home":
                 result = "done" if self.reached else "home without the target"
             elif end == "fault":

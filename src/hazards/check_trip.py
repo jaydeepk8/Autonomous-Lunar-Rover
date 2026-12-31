@@ -162,6 +162,34 @@ def homes(W, planner, make, n=60):
           f"{verdict('sunlight on arrival', good >= 0.9 * n and good > nearest)}")
 
 
+def sleeping(W, planner, make, n=40):
+    rng, cells, seen, low, empty = np.random.default_rng(9), np.flatnonzero(planner.terr["passable"]), 0, W.cap, 0
+    for _ in range(4000):
+        if seen >= n:
+            break
+        t = make(ground="typical", battery=float(rng.uniform(0.5, 1.0)) * W.cap)
+        t.st.t = float(rng.uniform(0.0, 600.0))
+        lit = cells[t.power_ahead(cells, [0.0])[0] >= tr.charge_power()]
+        if not lit.size:
+            continue
+        for cell in rng.choice(lit, 10):
+            if not t.stays_lit(int(cell)) and t.safe_here(int(cell)):
+                t.where, dark = t.centre(int(cell)), False
+                for k in range(200):
+                    t.rest(1.0, True)
+                    if k > 24 and not dark:
+                        break
+                    sun = W.charging(int(cell), t.st.t)
+                    if dark and sun:
+                        break
+                    dark = dark or not sun
+                seen, low = seen + 1, min(low, t.st.min_soc)
+                empty += t.st.min_soc <= t.reserve
+                break
+    print(f"  sleeps until the Sun is back: {seen} places, lowest battery {low:.0f} Wh, {empty} ran out   "
+          f"{verdict('sleeping until the Sun is back', seen > 0 and empty == 0)}")
+
+
 def always_ends(W, planner, make, n=25):
     rng, cells, seen, stuck = np.random.default_rng(7), np.flatnonzero(planner.terr["passable"]), 0, 0
     while seen < n:
@@ -380,6 +408,18 @@ def main(world=None, planner=None, base_fn=None):
     line("closed in, battery nearly empty", t, out,
          in_order(t, "tries for sunlight with the last battery over rocky ground", "in sunlight"))
 
+    # a ring of rocks with no gap around the rover
+    t = trip(ground="typical")
+    r, c = divmod(cell, W.shape[1])
+    t.router.level[max(r - 1, 0):r + 2, max(c - 1, 0):c + 2] = tr.BAD
+    t.router.level[r, c] = 0
+    t.sun_comes = t.sun_near = lambda idx: None
+    x, y = t.centre(cell)
+    t.felt = [(x + 4.0 * math.cos(a), y + 4.0 * math.sin(a), 0.5) for a in np.linspace(0.0, 2.0 * math.pi, 60)]
+    out = t.fly(cell, cell, hour)
+    line("ring of rocks without a gap", t, out, in_order(t, "stuck", "in sunlight") and out["result"] != "lost")
+    FLOWN.pop()
+
     t = trip(ground="typical")
     x, y = t.centre(start)
     g = gr.build(np.array([[x, y], [x + 40.0, y]]), "typical", 1.0, seed, base_fn, 0.3)
@@ -392,6 +432,7 @@ def main(world=None, planner=None, base_fn=None):
     print(f"\n  energy in shadow: battery {got:.1f} Wh, formula {want:.1f} Wh   "
           f"{verdict('energy', want > 50 and abs(got / want - 1) < 0.02)}")
     rules()
+    sleeping(W, planner, trip)
     always_ends(W, planner, trip)
     homes(W, planner, trip)
     giving_up(W, planner, trip)
