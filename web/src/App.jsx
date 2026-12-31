@@ -321,7 +321,7 @@ export default function App() {
         {under && <>{Math.round(under.height).toLocaleString('en')} m high, slope {Math.round(under.slope)}°, {under.never ? 'never sunlit' : under.lit ? 'in sunlight' : 'in shadow'}</>}
       </output>
 
-      {drive && mode !== 'map' && <MiniMap drive={drive} light={world.light} first={trip.info.hour} now={ride} start={spot.start} target={spot.target} onOpen={() => camera('map')} />}
+      {drive && mode !== 'map' && <MiniMap drive={drive} now={ride} start={spot.start} target={spot.target} onOpen={() => camera('map')} />}
 
       {waits && <button className="home" onClick={roll}>Drive home</button>}
 
