@@ -33,7 +33,7 @@ header p { margin-top: 5px; color: var(--dim); }
 .tools { position: absolute; right: 28px; top: 26px; display: flex; gap: 4px; }
 .tools > button { padding: 7px 14px; border-radius: 6px; font-weight: 560; background: var(--glass); backdrop-filter: blur(16px); }
 .tools > button:hover { background: rgb(60 56 51 / 0.8); }
-.tools > button[aria-expanded='true'] { background: var(--sun); color: #1c1813; }
+.tools > button[aria-expanded='true'], .tools > button[aria-pressed='true'] { background: var(--sun); color: #1c1813; }
 
 .menu { position: absolute; right: 0; top: 46px; width: 272px; padding: 8px; border-radius: 8px; background: rgb(17 16 15 / 0.82); backdrop-filter: blur(18px); list-style: none; }
 .trips button { display: grid; grid-template-columns: 34px 1fr auto; align-items: baseline; width: 100%; padding: 8px 10px; text-align: left; border-radius: 4px; }
@@ -74,18 +74,37 @@ footer strong { font-size: 20px; font-weight: 640; font-stretch: 112%; min-width
 .month input { position: absolute; inset: -8px 0; width: 100%; height: 46px; opacity: 0; cursor: ew-resize; margin: 0; }
 .month:has(input:focus-visible) { outline: 2px solid var(--sun); outline-offset: 6px; }
 
+.event { position: absolute; left: 28px; top: 92px; padding: 5px 13px; border-radius: 6px; background: rgb(0 0 0 / 0.55); font-size: 17px; font-weight: 560; white-space: nowrap; pointer-events: none; }
+.event.stop { background: var(--foil); color: #1c1306; }
+footer.drive { row-gap: 14px; }
+.month u { position: absolute; top: -9px; width: 7px; height: 7px; margin-left: -3.5px; border-radius: 50%; pointer-events: none; }
+.month .fault { background: var(--steep); }
+.month .charge { background: var(--sun); }
+.month .target { background: var(--sun); border-radius: 0; rotate: 45deg; }
+.share .low { color: var(--steep); }
+.mini { position: absolute; right: 28px; bottom: 148px; width: clamp(150px, 12.5vw, 230px); aspect-ratio: 1; border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1px rgb(255 246 230 / 0.28), 0 6px 24px rgb(0 0 0 / 0.6); }
+.mini:hover { box-shadow: 0 0 0 2px var(--sun); }
+.mini canvas { display: block; width: 100%; height: 100%; }
+.mini span { position: absolute; left: 9px; bottom: 7px; padding-bottom: 2px; border-bottom: 2px solid #fff; font-size: 12px; line-height: 1.1; text-align: left; white-space: nowrap; text-shadow: 0 0 4px #000, 0 0 2px #000; }
+.home { position: absolute; left: 50%; bottom: 150px; transform: translateX(-50%); padding: 11px 26px; border-radius: 7px; background: var(--sun); color: #1c1813; font-size: 18px; font-weight: 640; box-shadow: 0 4px 22px rgb(0 0 0 / 0.5); }
+.home:hover { background: #fff; }
+.pick { grid-column: 1 / -1; display: flex; gap: 4px; justify-content: center; }
+.pick button { padding: 5px 13px; border-radius: 5px; color: var(--dim); }
+.pick button:hover { color: var(--text); background: rgb(255 246 230 / 0.1); }
+.pick button[aria-pressed='true'] { background: rgb(255 246 230 / 0.17); color: var(--text); }
+.pick .speed { margin-left: 18px; min-width: 104px; color: var(--text); }
+
 .quiet > :not(canvas) { display: none; }
 
 .labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .pin { position: absolute; left: 0; top: 0; pointer-events: auto; display: block; visibility: hidden; }
 .pin i { position: absolute; width: 9px; height: 9px; left: -4.5px; top: -4.5px; border-radius: 50%; background: var(--foil); box-shadow: 0 0 0 2px rgb(0 0 0 / 0.55); }
-.pin span { position: absolute; left: 0; bottom: 14px; transform: translateX(-50%); padding: 1px 7px; border-radius: 3px; background: rgb(0 0 0 / 0.66); font-weight: 600; font-size: 13px; white-space: nowrap; }
-.pin span::after { content: ''; position: absolute; left: 50%; top: 100%; height: 9px; width: 1px; background: rgb(255 246 230 / 0.6); }
-.pin:not(.end) span { opacity: 0; }
+.pin span { position: absolute; left: 0; bottom: var(--up, 14px); transform: translateX(-50%); padding: 1px 7px; border-radius: 3px; background: rgb(0 0 0 / 0.66); font-weight: 600; font-size: 13px; white-space: nowrap; }
+.pin span::after { content: ''; position: absolute; left: 50%; top: 100%; height: calc(var(--up, 14px) - 5px); width: 1px; background: rgb(255 246 230 / 0.6); }
 .pin:hover, .pin:focus-visible { z-index: 1; }
-.pin:hover span, .pin:focus-visible span, .named .pin span { opacity: 1; }
 .pin:not(.end)::before { content: ''; position: absolute; inset: -14px; width: 28px; height: 28px; }
 .pin.end { pointer-events: none; }
+.pin.rover i { background: #fff; }
 .pin.target i { border-radius: 0; rotate: 45deg; background: var(--sun); }
 
 .under { position: absolute; left: 28px; bottom: 92px; padding: 5px 10px; border-radius: 4px; background: rgb(0 0 0 / 0.6); font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -93,10 +112,6 @@ footer strong { font-size: 20px; font-weight: 640; font-stretch: 112%; min-width
 .wait { height: 100%; display: grid; place-content: center; gap: 16px; padding: 24px; justify-items: start; }
 .wait h1 { font-size: 26px; font-weight: 620; font-stretch: 115%; }
 .wait code { display: block; margin-top: 10px; padding: 8px 12px; background: #1d1b19; border-radius: 4px; font-size: 14px; }
-.wait progress { width: min(320px, 80vw); height: 4px; appearance: none; border: 0; }
-.wait progress::-webkit-progress-bar { background: #2c2926; }
-.wait progress::-webkit-progress-value { background: var(--sun); }
-
 @media (max-width: 760px) {
   header { left: 18px; top: 66px; }
   header h1 { font-size: 22px; }
@@ -104,4 +119,10 @@ footer strong { font-size: 20px; font-weight: 640; font-stretch: 112%; min-width
   footer { padding: 36px 14px 14px; gap: 10px; }
   footer strong { font-size: 16px; min-width: 56px; }
   .share { min-width: 0; font-size: 13px; }
+  .tools > button { padding: 7px 9px; font-size: 14px; }
+  .event { font-size: 14px; left: 18px; top: 122px; white-space: normal; max-width: 88vw; }
+  .mini { right: 12px; bottom: 128px; width: 112px; }
+  .home { bottom: 134px; font-size: 16px; padding: 9px 20px; }
+  .pick button { padding: 5px 8px; font-size: 13px; }
+  .pick .speed { margin-left: 4px; min-width: 0; }
 }

@@ -99,6 +99,16 @@ export class Sunlight {
     return Math.min(Math.max((sun.height + this.tilt(r, c, sun.way) + d - top) / (2 * d), 0), 1)
   }
 
+  smooth(x, z, sun) {
+    const { site } = this
+    const c = Math.min(Math.max((x - site.x0) / site.cell, 0), this.cols - 1.001)
+    const r = Math.min(Math.max((z + site.y0) / site.cell, 0), this.rows - 1.001)
+    const [i, j] = [Math.floor(r), Math.floor(c)]
+    const [u, v] = [r - i, c - j]
+    const w = [(1 - u) * (1 - v), (1 - u) * v, u * (1 - v), u * v]
+    return [[i, j], [i, j + 1], [i + 1, j], [i + 1, j + 1]].reduce((s, [a, b], k) => s + w[k] * this.share(a, b, sun), 0)
+  }
+
   lit(hour, skip = 1) {
     const sun = this.at(hour)
     let n = 0

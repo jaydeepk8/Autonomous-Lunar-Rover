@@ -4,6 +4,7 @@ import {
   BloomEffect, EffectComposer, EffectPass, NoiseEffect, BlendFunction, RenderPass, SMAAEffect, ToneMappingEffect, ToneMappingMode,
   VignetteEffect,
 } from 'postprocessing'
+import { Drive } from './drive.js'
 import { Ground } from './ground.js'
 import { LEVELS, ORDER } from './levels.js'
 import { Path } from './path.js'
@@ -44,12 +45,17 @@ export class Engine {
     controls.maxPolarAngle = Math.PI * 0.497
     controls.rotateSpeed = 0.55
     controls.addEventListener('change', () => this.wake())
-    controls.addEventListener('start', () => { this.trip = null })
+    controls.addEventListener('start', () => {
+      if (this.mode !== 'follow') this.trip = null
+    })
     this.controls = controls
 
     this.makeComposer()
 
     this.hour = 0
+    this.drive = null
+    this.mode = 'map'
+    this.onDrive = null
     this.bright = this.brightWant = 0
     this.awake = 10
     this.labels = []
@@ -66,7 +72,7 @@ export class Engine {
   makeComposer() {
     const level = LEVELS[this.level]
     this.composer?.dispose()
-    const composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: level.samples })
+    const composer = new EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, stencilBuffer: true, multisampling: level.samples })
     composer.addPass(new RenderPass(this.scene, this.camera))
     const effects = [new ToneMappingEffect({ mode: ToneMappingMode.ACES_FILMIC }), new VignetteEffect({ offset: 0.28, darkness: 0.55 })]
     if (level.glow) {
@@ -82,12 +88,19 @@ export class Engine {
 
   setLevel(name) {
     if (name === this.level) return
+    const { drive } = this
+    const keep = drive && [drive.pack, drive.now.seconds, this.play, this.speed, this.mode]
+    if (keep) this.stopDrive()
     this.level = name
     this.shrink = 1
     this.slow = 0
     this.ground.setLevel(LEVELS[name])
     this.makeComposer()
     this.resize()
+    if (!keep) return
+    this.startDrive(keep[0], keep[1])
+    this.setPlay(keep[2], keep[3])
+    if (keep[4] !== 'map') this.setMode(keep[4], 0)
   }
 
   wake() {
@@ -122,8 +135,98 @@ export class Engine {
     this.wake()
   }
 
-  showPath(track) {
-    this.path.show(track)
+  startDrive(pack, seconds = 0) {
+    this.stopDrive()
+    this.path.show(pack.arrays.track)
+    this.drive = new Drive(this.ground, pack, this.level)
+    this.scene.add(this.drive.group)
+    this.first = pack.hour
+    this.play = false
+    this.speed = 1
+    this.seek(seconds)
+  }
+
+  stopDrive() {
+    this.setMode('map')
+    this.path.show(null)
+    if (!this.drive) return
+    this.scene.remove(this.drive.group)
+    this.drive.dispose()
+    this.drive = null
+    this.play = false
+    this.wake()
+  }
+
+  setPlay(on, speed) {
+    this.play = on
+    this.speed = speed
+    this.wake()
+  }
+
+  seek(seconds) {
+    if (!this.drive) return
+    this.moveRover(seconds, 0)
+    this.wake()
+  }
+
+  moveRover(seconds, dt) {
+    const { drive, camera, controls } = this
+    const before = drive.rover.group.position.clone()
+    const v = drive.move(seconds, dt, this.light, this.first)
+    this.hour = this.first + v.hour
+    if (this.mode === 'follow') {
+      const step = drive.rover.group.position.clone().sub(before)
+      if (this.trip) {
+        this.trip.place.add(step)
+        this.trip.target.add(step)
+        this.trip.from.add(step)
+        this.trip.look.add(step)
+      }
+      camera.position.add(step)
+      controls.target.add(step)
+    }
+    this.onDrive?.(v)
+  }
+
+  setMode(mode, seconds = 0) {
+    const old = this.mode
+    this.mode = mode
+    const { controls, camera, drive } = this
+    controls.enabled = mode !== 'eyes'
+    controls.minDistance = mode === 'follow' ? 2.6 : 60
+    controls.maxDistance = mode === 'follow' ? 120 : 30000
+    controls.enablePan = mode !== 'follow'
+    controls.zoomToCursor = mode !== 'follow'
+    camera.fov = mode === 'eyes' ? 58 : 38
+    this.path.group.visible = mode === 'map'
+    if (drive && mode === 'follow') {
+      const at = drive.rover.group.position.clone()
+      at.y += 0.75
+      const sun = this.light.at(this.hour)
+      const a = drive.now.way
+      const away = new THREE.Vector3(Math.sin(a + 2.45), 0, Math.cos(a + 2.45))
+      const s = (sun.way * Math.PI) / 180
+      if (drive.now.lit && away.x * Math.sin(s) + away.z * Math.cos(s) < 0) away.set(Math.sin(a - 2.45), 0, Math.cos(a - 2.45))
+      const place = at.clone().addScaledVector(away, 7.4)
+      place.y += 2.1
+      this.glide(place, at, seconds)
+    } else if (drive && old !== 'map') {
+      const at = drive.rover.group.position
+      const target = at.clone()
+      this.glide(at.clone().add(new THREE.Vector3(Math.sin(drive.now.way + 2.6) * 330, 210, Math.cos(drive.now.way + 2.6) * 330)), target, seconds)
+    }
+    this.wake()
+  }
+
+  glide(place, target, seconds) {
+    const { ground } = this
+    place.y = Math.max(place.y, ground.y(place.x, place.z) + 0.8)
+    if (seconds <= 0 || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.camera.position.copy(place)
+      this.controls.target.copy(target)
+      this.controls.update()
+      this.trip = null
+    } else this.trip = { t: 0, seconds, from: this.camera.position.clone(), look: this.controls.target.clone(), place, target }
     this.wake()
   }
 
@@ -195,18 +298,30 @@ export class Engine {
 
   moveLabels() {
     const v = new THREE.Vector3()
-    for (const { x, z, el } of this.labels) {
+    const eye = this.camera.position
+    const seen = []
+    for (const { x, z, el, over } of this.labels) {
       if (!el) continue
-      const y = this.ground.y(x, z) + 3
-      v.set(x, y, z)
-      const far = v.distanceTo(this.camera.position)
-      const way = v.clone().sub(this.camera.position).normalize()
-      const block = this.ground.hit(this.camera.position, way, far * 0.985)
+      if (over) v.copy(this.drive?.rover.group.position ?? v.set(0, 0, 0))
+      else v.set(x, this.ground.y(x, z) + (this.mode === 'map' ? 3 : 0.6), z)
+      const far = v.distanceTo(eye)
+      const way = v.clone().sub(eye).normalize()
+      const block = this.mode === 'map' ? this.ground.hit(eye, way, far * 0.985) : null
       v.project(this.camera)
-      const out = v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05
+      const out = v.z > 1 || Math.abs(v.x) > 1.05 || Math.abs(v.y) > 1.05 || (over && this.mode !== 'map')
       el.style.visibility = out ? 'hidden' : 'visible'
-      el.style.opacity = block && block.distanceTo(this.camera.position) < far * 0.97 ? 0.35 : 1
-      el.style.transform = `translate(${((v.x + 1) / 2) * this.wide}px, ${((1 - v.y) / 2) * this.high}px)`
+      if (out) continue
+      el.style.opacity = block && block.distanceTo(eye) < far * 0.97 ? 0.4 : 1
+      seen.push({ el, x: ((v.x + 1) / 2) * this.wide, y: ((1 - v.y) / 2) * this.high })
+    }
+    seen.sort((a, b) => b.y - a.y)
+    const taken = []
+    for (const s of seen) {
+      let up = 14
+      while (taken.some((t) => Math.abs(t.x - s.x) < 66 && Math.abs(t.y - (s.y - up)) < 23)) up += 6
+      taken.push({ x: s.x, y: s.y - up })
+      s.el.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px)`
+      s.el.style.setProperty('--up', `${up}px`)
     }
   }
 
@@ -214,6 +329,19 @@ export class Engine {
     this.running = requestAnimationFrame(this.frame)
     const dt = Math.min((now - this.clock) / 1000, 0.1)
     this.clock = now
+    if (this.play && this.drive) {
+      const from = this.drive.now.seconds
+      const { goal } = this.drive
+      let next = from + dt * this.speed
+      const wait = goal !== null && from < goal - 1e-6 && next >= goal
+      if (wait) next = goal
+      this.moveRover(next, dt)
+      if (wait || next >= this.drive.seconds) {
+        this.play = false
+        this.onEnd?.()
+      }
+      this.wake()
+    }
     if (this.trip) {
       const m = this.trip
       m.t = Math.min(m.t + dt / m.seconds, 1)
@@ -223,7 +351,7 @@ export class Engine {
       if (m.t >= 1) this.trip = null
       this.wake()
     }
-    this.controls.update()
+    if (this.mode !== 'eyes') this.controls.update()
     if (Math.abs(this.brightWant - this.bright) > 0.002) {
       this.bright += (this.brightWant - this.bright) * Math.min(dt * 6, 1)
       this.wake()
@@ -243,18 +371,24 @@ export class Engine {
   }
 
   draw() {
-    const { camera, ground, controls } = this
-    const floor = ground.y(controls.target.x, controls.target.z)
-    if (!this.trip) {
-      const lift = (floor - controls.target.y) * 0.25
-      controls.target.y += lift
-      camera.position.y += lift
-      if (Math.abs(lift) > 0.05) this.wake()
+    const { camera, ground, controls, drive } = this
+    if (this.mode === 'eyes' && drive) {
+      camera.position.copy(drive.rover.eye)
+      camera.up.copy(drive.rover.up)
+      camera.lookAt(camera.position.clone().add(drive.rover.look))
+      camera.up.set(0, 1, 0)
+    } else {
+      if (this.mode === 'map' && !this.trip) {
+        const lift = (ground.y(controls.target.x, controls.target.z) - controls.target.y) * 0.25
+        controls.target.y += lift
+        camera.position.y += lift
+        if (Math.abs(lift) > 0.05) this.wake()
+      }
+      const low = ground.y(camera.position.x, camera.position.z) + (this.mode === 'follow' ? 0.45 : 6)
+      if (camera.position.y < low) camera.position.y = low
     }
-    const low = ground.y(camera.position.x, camera.position.z) + 6
-    if (camera.position.y < low) camera.position.y = low
     const high = camera.position.y - ground.y(camera.position.x, camera.position.z)
-    camera.near = THREE.MathUtils.clamp(high * 0.12, 0.6, 400)
+    camera.near = this.mode === 'eyes' ? 0.12 : THREE.MathUtils.clamp(high * 0.12, 0.2, 400)
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
 
@@ -263,6 +397,7 @@ export class Engine {
     ground.shared.bright.value = this.bright
     ground.update(camera)
     this.sky.update(camera, ground, sun, this.bright)
+    drive?.update(this.renderer, camera, this.sky.sunWay, this.mode !== 'map')
     this.moveLabels()
     this.composer.render()
   }
@@ -291,6 +426,8 @@ export class Engine {
 
   dispose() {
     cancelAnimationFrame(this.running)
+    this.onDrive = null
+    this.stopDrive()
     this.watch.disconnect()
     this.controls.dispose()
     this.scene.traverse((o) => {

@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { loadPack, loadSite, loadTrips, Sunlight } from './data.js'
 import { Engine } from './moon/engine.js'
 import { findLevel, LEVELS, savedLevel, saveLevel } from './moon/levels.js'
+import MiniMap from './MiniMap.jsx'
 import Month from './Month.jsx'
+import Player, { say } from './Player.jsx'
 
 const SPEED = 14     // hours of Moon time per second
 
@@ -33,10 +35,15 @@ export default function App() {
   const [under, setUnder] = useState(null)
   const [open, setOpen] = useState(null)
   const [hidden, setHidden] = useState(false)
+  const [ride, setRide] = useState(null)
+  const [rolling, setRolling] = useState(false)
+  const [speed, setSpeed] = useState(1)
+  const [mode, setMode] = useState('map')
   const canvas = useRef(null)
   const engine = useRef(null)
   const eye = useRef(null)
   const labels = useRef({})
+  const space = useRef(() => {})
   const tracks = useRef({})
 
   useEffect(() => {
@@ -71,6 +78,8 @@ export default function App() {
         e.camera.position.copy(at.place)
         e.controls.target.copy(at.target)
       }
+      e.onDrive = setRide
+      e.onEnd = () => setRolling(false)
       engine.current = e
       canvas.current.addEventListener('webglcontextlost', () => setLoad({ part: 1, error: 'The graphics card stopped drawing. Reload the page.' }), { once: true })
       if (import.meta.env.DEV) window.engine = engine.current
@@ -126,53 +135,76 @@ export default function App() {
     for (const s of spots) {
       if (chosen === null) list.push({ ...s.target, el: labels.current[`t${s.trip}`] })
       else if (chosen === s.trip) {
-        list.push({ ...s.start, el: labels.current.start }, { ...s.target, el: labels.current.target })
+        list.push({ ...s.start, el: labels.current.start }, { ...s.target, el: labels.current.target }, { over: true, el: labels.current.rover })
       }
     }
     engine.current.setLabels(list)
   }, [spots, chosen, world])
 
   useEffect(() => {
-    if (chosen !== null) tracks.current[chosen]?.then((p) => engine.current?.showPath(p.arrays.track))
+    if (chosen === null || !engine.current || engine.current.drive) return
+    tracks.current[chosen]?.then((pack) => {
+      engine.current.startDrive(pack, ride?.seconds)
+      camera('map')
+      setRolling(false)
+    })
   }, [world])
 
-  const choose = useCallback(async (trip) => {
-    if (trip === chosen) {
-      setChosen(null)
-      engine.current.showPath(null)
-      return
-    }
+  const camera = (name) => {
+    setMode(name)
+    engine.current.setMode(name)
+  }
+
+  const leave = () => {
+    setRolling(false)
+    setChosen(null)
+    setMode('map')
+    if (engine.current.drive) setHour(engine.current.hour % world.site.month)
+    engine.current.stopDrive()
+    setRide(null)
+  }
+
+  const choose = async (trip) => {
+    if (trip === chosen) return
+    leave()
     setChosen(trip)
     setPlaying(false)
     const t = world.trips.find((v) => v.trip === trip)
     const s = spots.find((v) => v.trip === trip)
-    setHour(t.info.hour % world.site.month)
     tracks.current[trip] ??= loadPack(t.name)
-    const track = (await tracks.current[trip]).arrays.track
-    const [n, k] = track.shape
-    let [ax, bx, az, bz] = [Infinity, -Infinity, Infinity, -Infinity]
-    for (const p of [s.start, s.target]) {
-      ax = Math.min(ax, p.x); bx = Math.max(bx, p.x); az = Math.min(az, p.z); bz = Math.max(bz, p.z)
-    }
+    const pack = await tracks.current[trip]
+    const { data, shape: [n, k] } = pack.arrays.track
+    const xs = [s.start.x, s.target.x]
+    const zs = [s.start.z, s.target.z]
     for (let i = 0; i < n; i++) {
-      const x = track.data[i * k + 1]
-      const z = -track.data[i * k + 2]
-      ax = Math.min(ax, x); bx = Math.max(bx, x); az = Math.min(az, z); bz = Math.max(bz, z)
+      xs.push(data[i * k + 1])
+      zs.push(-data[i * k + 2])
     }
-    engine.current.showPath(track)
+    const [ax, bx, az, bz] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)]
+    engine.current.startDrive(pack)
     const size = Math.max(Math.hypot(bx - ax, bz - az), 260)
     const a = (world.light.at(t.info.hour).way * Math.PI) / 180 + 2.2
     engine.current.fly([(ax + bx) / 2, (az + bz) / 2], [Math.sin(a) * size * 1.35, size * 0.8, Math.cos(a) * size * 1.35])
-  }, [chosen, spots, world])
+  }
+
+  const roll = () => {
+    const e = engine.current
+    if (!e.drive) return
+    const on = !rolling
+    if (on && e.drive.now.seconds >= e.drive.seconds - 0.01) e.seek(0)
+    if (on && mode === 'map') camera('follow')
+    setRolling(on)
+    e.setPlay(on, speed)
+  }
 
   const reset = () => {
+    leave()
     setPlaying(false)
-    setChosen(null)
     setLook(PLAIN)
     setOpen(null)
     setUnder(null)
+    setSpeed(1)
     setHour(world.first)
-    engine.current.showPath(null)
     engine.current.setHour(world.first)
     engine.current.view('low')
   }
@@ -181,6 +213,10 @@ export default function App() {
     const key = (e) => {
       if (e.target.closest?.('select') || e.ctrlKey || e.metaKey || e.altKey) return
       if (e.key === 'h' || e.key === 'H') setHidden((v) => !v)
+      if (e.key === ' ' && !e.target.closest?.('button, input')) {
+        e.preventDefault()
+        space.current()
+      }
       if (e.key === 'Escape') {
         setOpen(null)
         setHidden(false)
@@ -213,20 +249,22 @@ export default function App() {
   }
   if (!world) {
     return (
-      <main className="wait">
-        <h1>Loading the Moon</h1>
-        <progress value={load.part} max="1" />
-      </main>
+      <main className="wait"><h1>Loading</h1></main>
     )
   }
 
   const trip = world.trips.find((t) => t.trip === chosen)
+  const drive = trip && ride ? engine.current?.drive : null
+  const event = drive ? trip.info.log.findLast((e) => e.t <= ride.hour + 1e-6) : null
+  const spot = drive ? spots.find((v) => v.trip === chosen) : null
+  const waits = drive && !rolling && drive.goal !== null && Math.abs(ride.seconds - drive.goal) < 0.01
+  space.current = drive ? roll : () => setPlaying((v) => !v)
   const flip = (name) => setOpen(open === name ? null : name)
   return (
     <main className={hidden ? 'stage quiet' : 'stage'}>
       <canvas key={world.fine ? 'fine' : 'plain'} ref={canvas} onPointerMove={move} onPointerDown={(e) => { setOpen(null); if (e.pointerType !== 'mouse') setHidden(false) }} onPointerLeave={() => setUnder(null)} />
 
-      <div className={open === 'trips' ? 'labels named' : 'labels'}>
+      <div className="labels">
         {spots.map((s) => (
           <button key={s.trip} className="pin" hidden={chosen !== null} aria-label={`Trip ${s.trip}`} ref={(el) => { labels.current[`t${s.trip}`] = el }} onClick={() => { setOpen(null); choose(s.trip) }}>
             <i /><span>Trip {s.trip}</span>
@@ -234,6 +272,7 @@ export default function App() {
         ))}
         <div className="pin end" hidden={chosen === null} ref={(el) => { labels.current.start = el }}><i /><span>Start</span></div>
         <div className="pin end target" hidden={chosen === null} ref={(el) => { labels.current.target = el }}><i /><span>Target</span></div>
+        <div className="pin end rover" hidden={chosen === null} ref={(el) => { labels.current.rover = el }}><i /><span>Rover</span></div>
       </div>
 
       <header>
@@ -261,9 +300,9 @@ export default function App() {
         {open === 'view' && (
           <div className="menu view">
             <div className="row" role="group" aria-label="Camera">
-              {VIEWS.map(([id, name]) => <button key={id} onClick={() => engine.current.view(id)}>{name}</button>)}
+              {VIEWS.map(([id, name]) => <button key={id} onClick={() => { if (mode !== 'map') camera('map'); engine.current.view(id) }}>{name}</button>)}
             </div>
-            <label className="light"><input type="checkbox" checked={look.bright} onChange={(e) => setLook({ ...look, bright: e.target.checked })} />Light up the shadows</label>
+            <label className="light"><input type="checkbox" checked={look.bright} onChange={(e) => setLook({ ...look, bright: e.target.checked })} />Bright view</label>
             <label className="never"><input type="checkbox" checked={look.never} onChange={(e) => setLook({ ...look, never: e.target.checked })} />Never sunlit</label>
             <label className="steep"><input type="checkbox" checked={look.steep} onChange={(e) => setLook({ ...look, steep: e.target.checked })} />Too steep to drive</label>
             <label className="light"><input type="checkbox" checked={look.info} onChange={(e) => { setUnder(null); setLook({ ...look, info: e.target.checked }) }} />Height and slope at the pointer</label>
@@ -282,13 +321,27 @@ export default function App() {
         {under && <>{Math.round(under.height).toLocaleString('en')} m high, slope {Math.round(under.slope)}°, {under.never ? 'never sunlit' : under.lit ? 'in sunlight' : 'in shadow'}</>}
       </output>
 
-      <footer>
-        <button className="play" onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause' : 'Play the month'}>
-          <svg viewBox="0 0 24 24">{playing ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 4.5v15l12-7.5z" />}</svg>
-        </button>
-        <strong>Day {Math.floor(hour / 24) + 1}</strong>
-        <Month values={month} hour={hour} most={world.site.month} onChange={(h) => { setPlaying(false); setHour(h) }} />
-        <span className="share"><b>{(100 * lit).toFixed(1)}%</b> sunlit</span>
+      {drive && mode !== 'map' && <MiniMap drive={drive} light={world.light} first={trip.info.hour} now={ride} start={spot.start} target={spot.target} onOpen={() => camera('map')} />}
+
+      {waits && <button className="home" onClick={roll}>Drive home</button>}
+
+      {event && <p className={ride.state ? 'event stop' : 'event'}>{waits ? 'Reached the target, waits for you' : say(event.event)}</p>}
+
+      <footer className={drive ? 'drive' : undefined}>
+        {drive ? (
+          <Player drive={drive} info={trip.info} now={ride} playing={rolling} speed={speed} mode={mode} full={world.site.battery} floor={world.site.reserve}
+            onPlay={roll} onMode={camera}
+            onSeek={(v) => engine.current.seek(v)} onSpeed={(v) => { setSpeed(v); engine.current.setPlay(rolling, v) }} />
+        ) : (
+          <>
+            <button className="play" onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause' : 'Play the month'}>
+              <svg viewBox="0 0 24 24">{playing ? <path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" /> : <path d="M8 4.5v15l12-7.5z" />}</svg>
+            </button>
+            <strong>Day {Math.floor(hour / 24) + 1}</strong>
+            <Month values={month} hour={hour} most={world.site.month} onChange={(h) => { setPlaying(false); setHour(h) }} />
+            <span className="share"><b>{(100 * lit).toFixed(1)}%</b> sunlit</span>
+          </>
+        )}
       </footer>
     </main>
   )

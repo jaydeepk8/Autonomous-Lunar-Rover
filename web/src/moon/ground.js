@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { groundFragment, groundVertex, slopeFragment, slopeVertex } from './shaders.js'
+import { groundFragment, groundVertex, slopeFragment, slopeVertex, tileVertex } from './shaders.js'
 
 const SEGMENTS = 64
 const MOST_TILES = 1400
@@ -202,7 +202,7 @@ class Tiles {
   }
 }
 
-function levelDefines(level) {
+export function levelDefines(level) {
   const out = { SHADOW_STEPS: level.shadows, SHADOW_GROW: Math.pow(85, 1 / Math.max(level.shadows, 1)).toFixed(4) }
   if (level.fine) out.FINE = ''
   return out
@@ -218,6 +218,11 @@ export class Ground {
       disc: { value: site.disc }, sun: { value: new THREE.Vector2() }, sunPower: { value: 1.75 }, bright: { value: 0 },
       showNever: { value: 0 }, showSteep: { value: 0 }, edge: { value: this.half - 1 },
       marks: { value: marksTexture(light.never, drivable.data, drivable.shape) },
+      cover: { value: null }, coverAt: { value: new THREE.Vector4() }, coverOn: { value: 0 },
+      sunDepth: { value: null }, sunView: { value: new THREE.Matrix4() }, sunDepthOn: { value: 0 },
+      lampDepth: { value: null }, lampView: { value: new THREE.Matrix4() }, lampDepthOn: { value: 0 },
+      lampAt: { value: new THREE.Vector3() }, lampWay: { value: new THREE.Vector3(0, 0, 1) }, lampOn: { value: 0 },
+      rover: { value: new THREE.Vector4(0, 0, 160, 0) }, dusk: { value: 0 },
     }
     const material = (map, at, tops, topsAt, extra = {}) => {
       const [h, w] = map.shape
@@ -244,17 +249,41 @@ export class Ground {
     this.group = new THREE.Group()
     this.group.add(this.here.mesh, this.there.mesh)
     this.detail = level.detail
+    this.level = level
+    this.byHand = byHand
+    this.near = []
+    this.patch = null
     this.frustum = new THREE.Frustum()
     this.matrix = new THREE.Matrix4()
   }
 
   setLevel(level) {
     this.detail = level.detail
-    for (const { material } of [this.here.mesh, this.there.mesh]) {
+    this.level = level
+    for (const material of [this.here.mesh.material, this.there.mesh.material, ...this.near]) {
       delete material.defines.FINE
       Object.assign(material.defines, levelDefines(level))
       material.needsUpdate = true
     }
+  }
+
+  dress(vertexShader, fragmentShader, uniforms = {}, defines = {}, more = {}) {
+    const m = new THREE.ShaderMaterial({
+      vertexShader, fragmentShader, ...more,
+      uniforms: { ...this.here.mesh.material.uniforms, ...uniforms },
+      defines: { ...levelDefines(this.level), SHADOW_FROM: '6.0', ...(this.byHand && { BY_HAND: '' }), ...defines },
+    })
+    this.near.push(m)
+    return m
+  }
+
+  tileMaterial() {
+    return this.dress(tileVertex, groundFragment, {}, { TILE: '' })
+  }
+
+  forget(list) {
+    this.near = this.near.filter((m) => !list.includes(m))
+    list.forEach((m) => m.dispose())
   }
 
   update(camera) {
@@ -269,6 +298,10 @@ export class Ground {
   }
 
   height(x, z) {
+    return this.patch?.height(x, z) ?? this.plain(x, z)
+  }
+
+  plain(x, z) {
     return (this.inside(x, z) ? this.here : this.there).height(x, z)
   }
 
@@ -286,7 +319,7 @@ export class Ground {
   hit(origin, way, far = 60000) {
     let t = 0
     let last = 0
-    for (let i = 0; i < 700 && t < far; i++) {
+    for (let i = 0; i < 900 && t < far; i++) {
       const gap = origin.y + way.y * t - this.y(origin.x + way.x * t, origin.z + way.z * t)
       if (gap < 0) {
         let a = last
@@ -299,7 +332,7 @@ export class Ground {
         return origin.clone().addScaledVector(way, b)
       }
       last = t
-      t += Math.max(gap * 0.4, 2 + t * 0.002)
+      t += Math.max(gap * 0.4, 0.4 + t * 0.004)
     }
     return null
   }
