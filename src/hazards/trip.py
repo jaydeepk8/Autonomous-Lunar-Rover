@@ -319,6 +319,9 @@ class Trip:
         leg = Leg(self, g, self.felt)
         leg.counted = 0
         lab, _ = label(~gr.blocked_for_rover(g["hazard"], g["res"]))
+        if not lab.any():
+            self.router.close(self.path[self.part[1]])
+            return "stuck"
         start = self.stand(leg, lab)
         if not self.trail:
             self.trail.append(self.where)
