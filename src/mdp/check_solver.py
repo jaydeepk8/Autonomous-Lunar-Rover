@@ -61,7 +61,7 @@ def play(s, battery, rng, first=None):
         way = "go" if act == GO else "sun"
         E, M, R, nxt = (v[h] for v in d[way][1:5])
         where = stops(d, way, h, a)
-        end, block = where[3], d["block"] if act == GO else ch["block_home"]
+        end, block = where[3], d["block"] if act == GO else d["block_sun"]
         some = R[a] - R[end] + block * (M[a] - M[end])
         if rng.random() < np.exp(-some):
             x = k - (E[a] - E[end]) * d["c"][0]

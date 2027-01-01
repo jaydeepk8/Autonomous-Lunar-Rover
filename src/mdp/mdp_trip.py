@@ -11,6 +11,7 @@ import trip as tr
 from solver import GO, HOME, NAMES, STAY, SUN, Solver
 
 CLOSE = 0.01       # goes on when that is worth nearly as much as the best choice
+NOTHING = 0.002    # gives up when nothing is better than that by at least this much
 THINK_H = 1.0      # h, longest drive before it decides again
 
 
@@ -33,6 +34,8 @@ class MdpTrip(tr.Trip):
         act = max(o, key=lambda k: o[k][0])
         if GO in o and o[GO][0] >= o[act][0] - CLOSE:
             act = GO
+        if o[act][0] <= o[HOME][0] + NOTHING:
+            act = HOME
         self.choices.append((round(float(st.t), 2), round(float(st.soc)), NAMES[act], round(o[act][1], 3), round(o[act][2], 4)))
         return act, o
 

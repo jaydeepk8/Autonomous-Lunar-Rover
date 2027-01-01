@@ -20,7 +20,7 @@ PARAMS = {
     "hours": dict(value=60, unit="h", tag="assumed", source="looks this far ahead"),
     "bin": dict(value=100.0, unit="Wh", tag="assumed", source="battery steps of the table"),
     "chunk": dict(value=1.0, unit="h", tag="assumed", source="longest drive between two decisions"),
-    "margin": dict(value=1600.0, unit="m", tag="assumed", source="map used around the rover and the target"),
+    "margin": dict(value=1600.0, unit="m", tag="assumed", source="map used around the rover, the target and the nearest sunlight"),
     "loss": dict(value=10.0, unit="targets", tag="assumed", sweep=(3.0, 100.0), source="how bad a lost rover is, one reached target is 1"),
     "hit": dict(value=0.01, unit="targets", tag="assumed", source="price of one tall rock hit"),
     "hour": dict(value=0.005, unit="targets", tag="assumed", sweep=(0.001, 0.02), source="price of one hour, a day costs an eighth of a target"),
@@ -270,10 +270,18 @@ class Solver:
 
     def box(self, here, target):
         side, m = self.w.shape[1], int(p("margin") / abs(self.w.xs[1] - self.w.xs[0]))
-        (r0, c0), (r1, c1) = divmod(here, side), divmod(target, side)
-        a, b = max(min(r0, r1) - m, 0), min(max(r0, r1) + m + 1, self.w.shape[0])
-        c, d = max(min(c0, c1) - m, 0), min(max(c0, c1) + m + 1, side)
+        r, c = np.divmod([here, target, *self.suns(here)], side)
+        a, b = max(r.min() - m, 0), min(r.max() + m + 1, self.w.shape[0])
+        c, d = max(c.min() - m, 0), min(c.max() + m + 1, side)
         return np.add.outer(np.arange(a, b) * side, np.arange(c, d)), (a, c)
+
+    def suns(self, here):
+        # where the nearest lasting sunlight is now and later
+        out = []
+        for h in (0.0, 12.0, 30.0):
+            r = self.router.way_home(here, self.trip.hour() + h, math.inf, 0.0, through=True)
+            out += r["path"][-1:] if r["path"] else []
+        return out
 
     def risks(self, hour):
         lam, kappa, q = self.w.lam0 * self.ch["driven"], self.trip.kappa, self.w.q
@@ -338,9 +346,10 @@ class Solver:
         top, ch = (w.cap - tr.reserve) / dx, self.ch
         c = (ch["use"] / dx, ch["speed"], trip_p("can_drive"), w.idle(False) * w.T_rec / dx, ch["extra_Wh"] / dx, ch["hits"] * p("hit"), p("hour"))
         block = self.block_rate(stops, metres)
+        block_sun = ch["block_home"] * max(block / ch["block"], 1.0)
         U, W, act, act_home = backwards(mark, ids, go, sun, most, AT, rest, H, int(round(top)) + 1, home, gain, rest_gain, block,
-                              ch["block_home"], ch["lost_target"], c, self.loss, p("late"), 8)
-        self.last = dict(mark=mark, ids=ids, go=go, sun=sun, most=most, home=home, gain=gain, rest_gain=rest_gain, top=top, c=c, block=block,
+                              block_sun, ch["lost_target"], c, self.loss, p("late"), 8)
+        self.last = dict(mark=mark, ids=ids, go=go, sun=sun, most=most, home=home, gain=gain, rest_gain=rest_gain, top=top, c=c, block=block, block_sun=block_sun,
                          U=U, W=W, best=act, best_home=act_home, start=start, lit=lit, cells=ix)
         return self.options((battery - tr.reserve) / dx)
 
@@ -369,7 +378,7 @@ class Solver:
         add(d["U"], 1, 0.0, i, d["gain"][0, a], 0.0, 1.0, got)
         got[1:, 0] -= p("hour")
         out[STAY] = at_x(got)
-        for k, t, block, lost in ((SUN, d["sun"], self.ch["block_home"], 0.0), (GO, d["go"], d["block"], self.ch["lost_target"])):
+        for k, t, block, lost in ((SUN, d["sun"], d["block_sun"], 0.0), (GO, d["go"], d["block"], self.ch["lost_target"])):
             if t[4][0, a] >= 0:
                 points(a, t[2][0], t[4][0], d["most"], AT, at)
                 drive(d["U"], d["W"], 0, a, d["ids"], t, d["sun"], at, k == GO, block, lost, d["c"], d["rest_gain"], self.rest, got)
