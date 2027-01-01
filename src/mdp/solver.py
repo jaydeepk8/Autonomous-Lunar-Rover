@@ -23,7 +23,7 @@ PARAMS = {
     "margin": dict(value=1600.0, unit="m", tag="assumed", source="map used around the rover and the target"),
     "loss": dict(value=10.0, unit="targets", tag="assumed", sweep=(3.0, 100.0), source="how bad a lost rover is, one reached target is 1"),
     "hit": dict(value=0.01, unit="targets", tag="assumed", source="price of one tall rock hit"),
-    "hour": dict(value=0.001, unit="targets", tag="assumed", source="price of one hour"),
+    "hour": dict(value=0.005, unit="targets", tag="assumed", sweep=(0.001, 0.02), source="price of one hour, a day costs an eighth of a target"),
     "late": dict(value=0.3, unit="-", tag="assumed", source="share of rovers lost when still in the dark at the end of the table"),
 }
 GO, SUN, STAY, HOME = range(4)
@@ -122,65 +122,66 @@ def reach(start, go, sun, most, at, rest, H, n):
 
 
 @njit(cache=True, fastmath=True)
-def add(V, h, f, i, x, w, out):
-    # adds w times the table row between two hours and two battery steps: value, target reached, rover lost
+def add(V, h, f, i, shift, cut, w, out):
+    # adds w times the table rows of cell i for every battery step k, read at k + shift, nothing left when k <= cut
+    if w <= 0.0:
+        return
     B, hh = V.shape[2], h + int(f)
     g = f - int(f)
-    x = min(max(x, 0.0), B - 1.0)
-    k = min(int(x), B - 2)
-    u = x - k
+    A, C = V[hh, i], V[hh + 1, i] if g > 0.0 else V[hh, i]
+    low = math.floor(shift)
+    u = shift - low
+    first = max(int(math.floor(cut)) + 1, -low)
+    last = min(B, B - 1 - low)
+    a0, a1, c0, c1 = w * (1.0 - g) * (1.0 - u), w * (1.0 - g) * u, w * g * (1.0 - u), w * g * u
     for m in range(3):
-        v = (1.0 - u) * V[hh, i, k, m] + u * V[hh, i, k + 1, m]
-        if g > 0.0:
-            v = (1.0 - g) * v + g * ((1.0 - u) * V[hh + 1, i, k, m] + u * V[hh + 1, i, k + 1, m])
-        out[m] += w * v
+        empty = w * V[h, i, 0, m]
+        full = w * ((1.0 - g) * A[B - 1, m] + g * C[B - 1, m])
+        for k in range(1, min(first, B)):
+            out[k, m] += empty
+        for k in range(max(first, 1), last):
+            out[k, m] += a0 * A[k + low, m] + a1 * A[k + low + 1, m] + c0 * C[k + low, m] + c1 * C[k + low + 1, m]
+        for k in range(max(last, first, 1), B):
+            out[k, m] += full
 
 
 @njit(cache=True, fastmath=True)
-def repaired(V, h, f, b, x, w, ids, sunE, sunR, rest_gain, rest, use, can_drive, idle_rest, out):
-    # waits for the repair here, or drives to sunlight first when that costs less
-    top, s = V.shape[2] - 1.0, sunR[h, b]
-    if x <= 0.0:
-        return add(V, h, 0.0, ids[b], 0.0, w, out)
-    drives = can_drive if s >= 0 and s != b and sunE[h, b] * use < idle_rest else 0.0
-    add(V, h + rest, f, ids[b], min(x + rest_gain[h, b], top), w * (1.0 - drives), out)
-    if drives > 0.0:
-        y = x - sunE[h, b] * use
-        add(V, h + rest if y > 0.0 else h, f if y > 0.0 else 0.0, ids[s], min(y + rest_gain[h, s], top) if y > 0.0 else 0.0,
-            w * drives, out)
-
-
-@njit(cache=True, fastmath=True)
-def drive(V, T, h, a, x, ids, tr, sun, at, to_target, block, lost_target, c, rest_gain, rest, out):
+def drive(V, T, h, a, ids, tr, sun, at, to_target, block, lost_target, c, rest_gain, rest, out):
     # V: table if the trip goes on, T: table after the target is reached or given up
     use, speed, can_drive, idle_rest, extra, per_m, per_h = c
-    E, M, R, nxt = tr[1], tr[2], tr[3], tr[4]
+    E, M, R, nxt, sE, root = tr[1], tr[2], tr[3], tr[4], sun[1], sun[5]
     end = at[3]
     dR, dM = R[h, a] - R[h, end], M[h, a] - M[h, end]
     some = dR + block * dM
     calm = math.exp(-some)
     there = to_target and nxt[h, end] < 0
     out[:] = 0.0
-    add(T if there else V, h, dM / speed, ids[end], x - (E[h, a] - E[h, end]) * use, calm, out)
-    if there:
-        out[0] += calm
-        out[1] += calm
+    need = (E[h, a] - E[h, end]) * use
+    add(T if there else V, h, dM / speed, ids[end], -need, need, calm, out)
     if some > 0.0:
         fault, part = dR / some, (1.0 - calm) / 3.0
         for j in range(3):
             b = at[j]
-            f = (M[h, a] - M[h, b]) / speed
-            y = x - (E[h, a] - E[h, b]) * use
-            repaired(V, h, f, b, y, part * fault, ids, sun[1], sun[5], rest_gain, rest, use, can_drive, idle_rest, out)
-            add(V, h, f, ids[b], y - extra, part * (1.0 - fault) * (1.0 - lost_target), out)
-            if lost_target > 0.0:
-                add(T, h, f, ids[b], y - extra, part * (1.0 - fault) * lost_target, out)
-    out[0] -= dM * per_m + dM / speed * per_h
+            f, need = (M[h, a] - M[h, b]) / speed, (E[h, a] - E[h, b]) * use
+            s, w = root[h, b], part * fault
+            # waits for the repair here, or drives to sunlight first when that costs less
+            drives = can_drive if s >= 0 and s != b and sE[h, b] * use < idle_rest else 0.0
+            add(V, h + rest, f, ids[b], rest_gain[h, b] - need, need, w * (1.0 - drives), out)
+            if drives > 0.0:
+                more = need + sE[h, b] * use
+                add(V, h + rest, f, ids[s], rest_gain[h, s] - more, more, w * drives, out)
+            add(V, h, f, ids[b], -need - extra, need + extra, part * (1.0 - fault) * (1.0 - lost_target), out)
+            add(T, h, f, ids[b], -need - extra, need + extra, part * (1.0 - fault) * lost_target, out)
+    price = dM * per_m + dM / speed * per_h
+    for k in range(1, out.shape[0]):
+        out[k, 0] -= price
+        if there:
+            out[k, 0] += calm
+            out[k, 1] += calm
 
 
 @njit(cache=True)
-def backwards(mark, ids, go, sun, most, at, rest, H, B, home, gain, rest_gain, top, block_go, block_sun, lost_target, c, loss, late,
-              passes):
+def backwards(mark, ids, go, sun, most, at, rest, H, B, home, gain, rest_gain, block_go, block_sun, lost_target, c, loss, late, passes):
     n, per_h = int(ids.max()) + 1, c[6]
     U, W = np.zeros((mark.shape[0], n, B, 3), np.float32), np.zeros((mark.shape[0], n, B, 3), np.float32)
     best, best_home = np.full((H, n, B), 3, np.int8), np.full((H, n, B), 2, np.int8)
@@ -190,25 +191,23 @@ def backwards(mark, ids, go, sun, most, at, rest, H, B, home, gain, rest_gain, t
             for a in np.flatnonzero(mark[h]):
                 if not home[H, a]:
                     V[h, ids[a], 1:, 0], V[h, ids[a], 1:, 2] = -loss * late, late
-    at_g, at_s, got = np.zeros(4, np.int32), np.zeros(4, np.int32), np.zeros(3)
+    at_g, at_s, got, row = np.zeros(4, np.int32), np.zeros(4, np.int32), np.zeros((B, 3)), np.zeros((B, 3))
     for h in range(H - 1, -1, -1):
         cells = np.flatnonzero(mark[h])
         for a in cells[np.argsort(sun[0][h][cells])]:
             i = ids[a]
             if home[h, a]:
                 continue
-            can = sun[4][h, a] >= 0
-            if can:
+            row[:] = 0.0
+            add(W, h + 1, 0.0, i, gain[h, a], 0.0, 1.0, row)
+            row[:, 0] -= per_h
+            if sun[4][h, a] >= 0:
                 points(a, sun[2][h], sun[4][h], most, at, at_s)
-            for k in range(1, B):
-                got[:] = 0.0
-                add(W, h + 1, 0.0, i, min(k + gain[h, a], top), 1.0, got)
-                W[h, i, k] = got
-                W[h, i, k, 0] -= per_h
-                if can:
-                    drive(W, W, h, a, float(k), ids, sun, sun, at_s, False, block_sun, 0.0, c, rest_gain, rest, got)
-                    if got[0] > W[h, i, k, 0]:
-                        W[h, i, k], best_home[h, i, k] = got, 1
+                drive(W, W, h, a, ids, sun, sun, at_s, False, block_sun, 0.0, c, rest_gain, rest, got)
+                for k in range(1, B):
+                    if got[k, 0] > row[k, 0]:
+                        row[k], best_home[h, i, k] = got[k], 1
+            W[h, i, 1:] = row[1:]
         for a in cells:
             U[h, ids[a]] = W[h, ids[a]]
         order = cells[np.argsort(go[0][h][cells])]
@@ -216,28 +215,30 @@ def backwards(mark, ids, go, sun, most, at, rest, H, B, home, gain, rest_gain, t
             change = 0.0
             for a in order:
                 i = ids[a]
-                can_g, can_s = go[4][h, a] >= 0, sun[4][h, a] >= 0
-                if can_g:
-                    points(a, go[2][h], go[4][h], most, at, at_g)
-                if can_s:
-                    points(a, sun[2][h], sun[4][h], most, at, at_s)
+                row[:] = W[h, i]
+                act = best[h, i]
+                act[:] = 3
+                got[:] = 0.0
+                add(U, h + 1, 0.0, i, gain[h, a], 0.0, 1.0, got)
                 for k in range(1, B):
-                    was = U[h, i, k, 0]
-                    U[h, i, k], best[h, i, k] = W[h, i, k], 3
-                    got[:] = 0.0
-                    add(U, h + 1, 0.0, i, min(k + gain[h, a], top), 1.0, got)
-                    got[0] -= per_h
-                    if got[0] > U[h, i, k, 0] + 1e-6:
-                        U[h, i, k], best[h, i, k] = got, 2
-                    if can_s:
-                        drive(U, W, h, a, float(k), ids, sun, sun, at_s, False, block_sun, 0.0, c, rest_gain, rest, got)
-                        if got[0] > U[h, i, k, 0] + 1e-6:
-                            U[h, i, k], best[h, i, k] = got, 1
-                    if can_g:
-                        drive(U, W, h, a, float(k), ids, go, sun, at_g, True, block_go, lost_target, c, rest_gain, rest, got)
-                        if got[0] > U[h, i, k, 0] + 1e-6:
-                            U[h, i, k], best[h, i, k] = got, 0
-                    change = max(change, abs(U[h, i, k, 0] - was))
+                    if got[k, 0] - per_h > row[k, 0] + 1e-6:
+                        row[k], act[k] = got[k], 2
+                        row[k, 0] -= per_h
+                if sun[4][h, a] >= 0:
+                    points(a, sun[2][h], sun[4][h], most, at, at_s)
+                    drive(U, W, h, a, ids, sun, sun, at_s, False, block_sun, 0.0, c, rest_gain, rest, got)
+                    for k in range(1, B):
+                        if got[k, 0] > row[k, 0] + 1e-6:
+                            row[k], act[k] = got[k], 1
+                if go[4][h, a] >= 0:
+                    points(a, go[2][h], go[4][h], most, at, at_g)
+                    drive(U, W, h, a, ids, go, sun, at_g, True, block_go, lost_target, c, rest_gain, rest, got)
+                    for k in range(1, B):
+                        if got[k, 0] > row[k, 0] + 1e-6:
+                            row[k], act[k] = got[k], 0
+                for k in range(1, B):
+                    change = max(change, abs(row[k, 0] - U[h, i, k, 0]))
+                    U[h, i, k] = row[k]
             if change < 1e-3:
                 break
     return U, W, best, best_home
@@ -301,23 +302,27 @@ class Solver:
         weight, bad = self.router.ground()
         dark, sunny = (v[:, :, ix] for v in self.router.prices(hour))
         pdark, psunny = (v[:, :, ix] for v in self.prices(hour))
-        args = (weight.ravel()[ix], bad.ravel()[ix], (self.router.level == rt.CAREFUL).ravel()[ix])
+        weight, bad = weight.ravel()[ix], bad.ravel()[ix]
+        slow = (self.router.level == rt.CAREFUL).ravel()[ix]
+        # towards sunlight the rover may also creep over too rocky ground
+        ways = (weight, bad, slow), (weight, np.zeros_like(bad), slow | bad)
         ahead = np.arange(H + 2 * rest + 3, dtype=float) + hour - tr.st.t
         P = tr.power_ahead(ix, ahead)
         ok = self.pl.terr["passable"].ravel()[ix]
         lit = (P >= charge_power()) & ok
         stay = int(rt.p("stay_h"))
-        home = np.stack([lit[h:h + stay + 1].all(axis=0) for h in range(H + 1)]) & ~args[1]
+        home = np.stack([lit[h:h + stay + 1].all(axis=0) for h in range(H + 1)]) & ~bad
         goal = np.zeros(len(ix), bool)
-        goal[local(target)] = not args[1][local(target)]
+        goal[local(target)] = not bad[local(target)]
         grow = [[], []]
         for h in range(H):
             sun_risk, dark_risk = self.risks(hour + h)
             for k, source in enumerate((goal, home[h])):
-                grow[k].append(tree(source, lit[h], dark, sunny, pdark, psunny, *args, self.router.hours, rt.p("road"), self.dist,
+                grow[k].append(tree(source, lit[h], dark, sunny, pdark, psunny, *ways[k], self.router.hours, rt.p("road"), self.dist,
                                     sun_risk, dark_risk, self.steps, *shape))
         go, sun = (tuple(np.stack(v) for v in zip(*g)) for g in grow)
-        dx = p("bin")
+        dx = (w.cap - tr.reserve) / round((w.cap - tr.reserve) / p("bin"))
+        self.dx = dx
         awake = np.where(P > w.idle(True), (P - w.idle(True)) * w.eta, P - np.where(P > 0.0, w.idle(True), w.idle(False)))
         asleep = P - load_p("P_hibernate")
         asleep = np.where(asleep > 0.0, asleep * w.eta, asleep)
@@ -333,26 +338,43 @@ class Solver:
         top, ch = (w.cap - tr.reserve) / dx, self.ch
         c = (ch["use"] / dx, ch["speed"], trip_p("can_drive"), w.idle(False) * w.T_rec / dx, ch["extra_Wh"] / dx, ch["hits"] * p("hit"), p("hour"))
         block = self.block_rate(stops, metres)
-        U, W, act, act_home = backwards(mark, ids, go, sun, most, AT, rest, H, int(math.ceil(top)) + 1, home, gain, rest_gain, top, block,
+        U, W, act, act_home = backwards(mark, ids, go, sun, most, AT, rest, H, int(round(top)) + 1, home, gain, rest_gain, block,
                               ch["block_home"], ch["lost_target"], c, self.loss, p("late"), 8)
         self.last = dict(mark=mark, ids=ids, go=go, sun=sun, most=most, home=home, gain=gain, rest_gain=rest_gain, top=top, c=c, block=block,
                          U=U, W=W, best=act, best_home=act_home, start=start, lit=lit, cells=ix)
         return self.options((battery - tr.reserve) / dx)
 
+    def stays(self, battery):
+        # hours for which the table keeps saying stay here
+        d, h = self.last, 1
+        x, a = (battery - self.trip.reserve) / self.dx, self.last["start"]
+        while h < self.H // 2:
+            x = min(x + d["gain"][h - 1, a], d["top"])
+            if x < 1.0 or d["best"][h, d["ids"][a], int(round(x))] != STAY:
+                break
+            h += 1
+        return h
+
     def options(self, x):
         # every choice now: value, chance to reach the target, chance to lose the rover
         d, a = self.last, self.last["start"]
-        i, at, out = d["ids"][a], np.zeros(4, np.int32), {}
-        for k, V, h, y, price in ((HOME, d["W"], 0, x, 0.0), (STAY, d["U"], 1, min(x + d["gain"][0, a], d["top"]), p("hour"))):
-            got = np.zeros(3)
-            add(V, h, 0.0, i, y, 1.0, got)
-            out[k] = float(got[0] - price), float(got[1]), float(got[2])
+        i, at, out, B = d["ids"][a], np.zeros(4, np.int32), {}, d["U"].shape[2]
+
+        def at_x(rows):
+            k = min(int(max(x, 0.0)), B - 2)
+            return tuple(float(v) for v in rows[k] + (min(x, B - 1.0) - k) * (rows[k + 1] - rows[k]))
+        out[HOME] = at_x(d["W"][0, i].astype(float))
+        got = np.zeros((B, 3))
+        got[0] = d["U"][0, i, 0]
+        add(d["U"], 1, 0.0, i, d["gain"][0, a], 0.0, 1.0, got)
+        got[1:, 0] -= p("hour")
+        out[STAY] = at_x(got)
         for k, t, block, lost in ((SUN, d["sun"], self.ch["block_home"], 0.0), (GO, d["go"], d["block"], self.ch["lost_target"])):
             if t[4][0, a] >= 0:
-                got = np.zeros(3)
                 points(a, t[2][0], t[4][0], d["most"], AT, at)
-                drive(d["U"], d["W"], 0, a, float(x), d["ids"], t, d["sun"], at, k == GO, block, lost, d["c"], d["rest_gain"], self.rest, got)
-                out[k] = tuple(float(v) for v in got)
+                drive(d["U"], d["W"], 0, a, d["ids"], t, d["sun"], at, k == GO, block, lost, d["c"], d["rest_gain"], self.rest, got)
+                got[0] = d["U"][0, i, 0]
+                out[k] = at_x(got)
         return out
 
 

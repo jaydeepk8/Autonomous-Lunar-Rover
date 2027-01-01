@@ -38,7 +38,7 @@ def play(s, battery, rng, first=None):
     # one trip through the same world, step by step with real dice
     d, ch, H = s.last, s.ch, s.H
     h, a, aim, reached = 0, d["start"], True, False
-    top, x = d["top"], (battery - s.trip.reserve) / p("bin")
+    top, x = d["top"], (battery - s.trip.reserve) / s.dx
 
     def dice(v):
         return int(v) + (rng.random() < v - int(v))
