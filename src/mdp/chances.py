@@ -105,6 +105,8 @@ def measure(rows):
     out["driven_per_planned_free"] = rate(total(moving, "driven", lambda v: not ground(v)),
                                           total(moving, "done_m", lambda v: not ground(v)))
     out["battery_per_planned"] = rate(total(normal, "used_Wh"), total(normal, "plan_Wh"))
+    out["ways"] = {name: dict(use=rate(total(w, "used_Wh"), total(w, "plan_Wh")), driven=rate(total(w, "driven"), total(w, "done_m")),
+                              metres_per_hour=rate(total(w, "done_m"), total(w, "hours"))) for name, w in (("there", there), ("home", back))}
     out["speed"] = rate(total(normal, "driven"), total(normal, "hours"), 1.0 / 3600.0)
     out["slow_share"] = rate(total(normal, "slow_m"), total(normal, "driven"), 100.0)
     out["hits_per_km"] = dict(normal=rate(total(normal, "hits"), total(normal, "driven"), 1000.0),
@@ -141,6 +143,9 @@ def show(o):
     line("metres driven per planned metre", o["driven_per_planned"], 2)
     line("  same, drives that were not stopped", o["driven_per_planned_free"], 2)
     line("battery used per planned Wh, without faults", o["battery_per_planned"], 2)
+    for name, key in (("going", "there"), ("home", "home")):
+        line(f"  same, {name}", o["ways"][key]["use"], 2)
+        line(f"planned metres made per hour, {name}", o["ways"][key]["metres_per_hour"], 0)
     line("speed while driving, m/s", o["speed"], 3)
     line("slow careful driving, %", o["slow_share"], 0)
     line("tall rocks hit per km, normal", o["hits_per_km"]["normal"])

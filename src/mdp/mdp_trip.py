@@ -16,7 +16,7 @@ THINK_H = 1.0      # h, longest drive before it decides again
 
 
 class MdpTrip(tr.Trip):
-    # the same rover, only the big decisions on the way to the target come from the table
+    # the same rover, only the big decisions come from the table
 
     def __init__(self, *a, loss=None, **k):
         super().__init__(*a, **k)
@@ -39,10 +39,27 @@ class MdpTrip(tr.Trip):
         self.choices.append((round(float(st.t), 2), round(float(st.soc)), NAMES[act], round(o[act][1], 3), round(o[act][2], 4)))
         return act, o
 
+    def sleeps(self, here):
+        # on the way home: wait here for the Sun, or drive
+        self.solver = self.solver or Solver(self, self.loss)
+        o = self.solver.solve(here, None, self.hour(), self.st.soc, self.st.reroutes, self.driven)
+        return SUN in o and o[STAY][0] > o[SUN][0] + NOTHING
+
+    def sleep(self):
+        hours = self.solver.stays(self.st.soc, "best_home")
+        self.say("sleeps, the Sun comes closer", hours=hours)
+        self.st.waits += 1
+        for _ in range(hours):
+            if not self.rest(1.0, True):
+                return "battery empty"
+            if self.w.charging(self.square(*self.where), self.st.t):
+                break
+        return "rested"
+
     def step(self):
-        if self.want is None:
-            return super().step()
         st, here = self.st, self.square(*self.where)
+        if self.want is None:
+            return super().step() if not self.lamps or self.w.charging(here, st.t) or not self.sleeps(here) else self.sleep()
         left = math.dist(self.where, self.centre(self.want))
         if left < self.best - tr.p("closer_m"):
             self.best, self.tries = left, 0

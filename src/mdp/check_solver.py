@@ -25,13 +25,21 @@ def verdict(name, ok, more=""):
 
 def stops(d, way, h, a):
     # cells on the next drive, written again on purpose
-    M, nxt = d[way][2][h], d[way][4][h]
+    M, nxt, most = d[way][2][h], d[way][4][h], d["fast"][way == "sun"] * p("chunk")
     line = [a]
-    while nxt[line[-1]] >= 0 and (M[a] - M[nxt[line[-1]]] <= d["most"] + 1e-3 or len(line) == 1):
+    while nxt[line[-1]] >= 0 and (M[a] - M[nxt[line[-1]]] <= most + 1e-3 or len(line) == 1):
         line.append(int(nxt[line[-1]]))
-    length = min(M[a], d["most"])
+    length = min(M[a], most)
     where = [next((b for b in line[1:] if M[a] - M[b] >= u * length), line[-1]) for u in so.AT]
-    return where + [line[-1]]
+    near = []
+    for u in so.AT:
+        k = next((k for k in range(1, len(line)) if M[a] - M[line[k]] >= u * length), None)
+        if k is None:
+            near.append(line[-1])
+            continue
+        x, y = (abs(M[a] - M[line[v]] - u * length) for v in (k - 1, k))
+        near.append(line[k - 1] if nxt[line[k]] < 0 or x < y else line[k])
+    return where + [line[-1]] + near
 
 
 def play(s, battery, rng, first=None):
@@ -59,6 +67,7 @@ def play(s, battery, rng, first=None):
             h, k = h + 1, dice(min(k + d["gain"][h, a], top))
             continue
         way = "go" if act == GO else "sun"
+        speed = d["fast"][way == "sun"]
         E, M, R, nxt = (v[h] for v in d[way][1:5])
         where = stops(d, way, h, a)
         end, block = where[3], d["block"] if act == GO else d["block_sun"]
@@ -67,24 +76,55 @@ def play(s, battery, rng, first=None):
             x = k - (E[a] - E[end]) * d["c"][0]
             if act == GO and nxt[end] < 0:
                 reached, aim = True, False
-            h, a, k = h + dice((M[a] - M[end]) / ch["speed"]), end, dice(max(min(x, top), 0.0))
+            h, a, k = h + dice((M[a] - M[end]) / speed), end, dice(max(min(x, top), 0.0))
             continue
-        b = where[rng.integers(3)]
-        x, f = k - (E[a] - E[b]) * d["c"][0], (M[a] - M[b]) / ch["speed"]
-        if rng.random() < (R[a] - R[end]) / some:
+        broken = rng.random() < (R[a] - R[end]) / some
+        third = np.exp(-some / 3) ** np.arange(3)
+        b = where[rng.choice(3, p=third / third.sum()) + 4 * broken]
+        x, f = k - (E[a] - E[b]) * d["c"][0], (M[a] - M[b]) / speed
+        if broken:
             if x <= 0:
                 return reached, True
             root, need = d["sun"][5][h, b], d["sun"][1][h, b] * d["c"][0]
-            if root >= 0 and root != b and need < d["c"][3] and rng.random() < d["c"][2]:
-                b, x = root, x - need
+            if root >= 0 and root != b and d["sun"][6][h, b] * d["c"][0] < d["c"][2] and rng.random() < d["c"][1]:
+                if rng.random() < np.exp(-d["sun"][3][h, b]):
+                    b, x = root, x - need
+                else:
+                    x -= 0.5 * need
                 if x <= 0:
                     return reached, True
             x, f = min(x + d["rest_gain"][h, b], top), f + s.rest
         else:
-            x -= d["c"][4]
+            x -= d["c"][3]
             if act == GO and rng.random() < ch["lost_target"]:
                 aim = False
         h, a, k = h + dice(f), b, dice(max(min(x, top), 0.0))
+
+
+def road(E, M, risk, F, battery, block, extra, wait, rng):
+    # lost on a straight way home of M metres, shares nothing with the table
+    lost = 0
+    for _ in range(RUNS):
+        x, left = battery, 1.0
+        while True:
+            go = min(rng.exponential() / (risk + block * M), left)
+            x, left = x - E * go, left - go
+            if x <= 0 or left <= 1e-9:
+                break
+            if rng.random() < block * M / (risk + block * M):
+                x -= extra
+            elif left * F < wait and rng.random() < tr.p("can_drive"):
+                part = min(rng.exponential() / risk, left)
+                x, left = x - E * part, left - part
+                if left <= 1e-9:
+                    break
+                x -= wait
+            else:
+                x -= wait
+            if x <= 0:
+                break
+        lost += x <= 0
+    return lost / RUNS
 
 
 def main():
@@ -111,6 +151,11 @@ def main():
             limit = 4.0 * np.sqrt(np.maximum(want * (1 - want), 1e-3) / RUNS)
             verdict(f"battery {battery:.0f} Wh, first '{NAMES[act]}'", (np.abs(got - want) <= limit).all(),
                     f"reached {got[0]:.1%} / {want[0]:.1%}, lost {got[1]:.1%} / {want[1]:.1%}")
+    for battery in (3000.0, 2400.0, 1900.0):
+        o = s.solve(target, None, hour, battery)[HOME]
+        E, M, risk, F = (float(v[0, s.last["start"]]) for v in (*s.last["sun"][1:4], s.last["sun"][6]))
+        got = road(E, M, risk, F, battery - t.reserve, s.last["block_sun"], s.ch["extra_Wh"], world.idle(False) * world.T_rec, rng)
+        verdict(f"way home {M:.0f} m with {battery:.0f} Wh, not too hopeful", got - o[2] < 0.05, f"lost {got:.1%} / {o[2]:.1%}")
     print("                                                        (dice / table)\n\nDOES IT DECIDE SENSIBLY\n")
     values = [max(v[0] for v in s.solve(start, target, hour, b).values()) for b in np.linspace(t.reserve + 100, world.cap, 12)]
     verdict("more battery is never worse", (np.diff(values) >= -0.01).all(), f"value {values[0]:.2f} up to {values[-1]:.2f}")
