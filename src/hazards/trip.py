@@ -149,6 +149,17 @@ class Trip:
         r, c = divmod(int(idx), self.w.shape[1])
         return self.w.xs[c], self.w.ys[r]
 
+    def on_map(self):
+        # the square to plan from, the nearest one when the rover backed into a square with no way out
+        here, terr = self.square(*self.where), self.pl.terr
+        if "leaves" not in terr:
+            terr["leaves"] = np.any([s["valid"] for s in terr["steps"]], axis=0).ravel()
+        if terr["leaves"][here]:
+            return here
+        w = self.w
+        far = np.hypot(np.asarray(w.xs)[None, :] - self.where[0], np.asarray(w.ys)[:, None] - self.where[1]).ravel()
+        return int(np.where(terr["leaves"], far, np.inf).argmin())
+
     def sun(self, idx):
         return self.w.cell_sun(*divmod(int(idx), self.w.shape[1]), self.st.t)
 
@@ -469,7 +480,7 @@ class Trip:
         st.faults += 1
         if st.hazard >= st.next_fault:
             st.next_fault = st.hazard + self.rng.exponential()
-        here = self.square(*self.where)
+        here = self.on_map()
         if self.rng.random() < p("can_drive") and not w.charging(here, st.t):
             r = self.router.way_home(here, self.hour(), st.soc, self.reserve)
             if r["path"] and r["back"] < w.idle(False) * w.T_rec:
@@ -499,7 +510,7 @@ class Trip:
         return "sunlight" if lit else "no sunlight"
 
     def last_way(self):
-        here = self.square(*self.where)
+        here = self.on_map()
         if not self.lamps and len(self.trail) > 1:
             return self.back_on_track()
         hours = self.sun_comes(here)
@@ -610,7 +621,7 @@ class Trip:
 
     def step(self):
         w, st = self.w, self.st
-        here = self.square(*self.where)
+        here = self.on_map()
         if self.want is None:
             if w.charging(here, st.t):
                 if self.safe_here(here):

@@ -31,11 +31,15 @@ NAMES = ("go on", "drive to sunlight", "stay here", "give up the target")
 AT = np.array([1 / 6, 1 / 2, 5 / 6])      # where on a drive something can happen
 
 
+class Halted(Exception):
+    pass
+
+
 def p(name):
     return PARAMS[name]["value"]
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def tree(source, lit, label_dark, label_sun, plain_dark, plain_sun, weight, shut, slow, hours, road, dist, risk_sun, risk_dark,
          steps, rows, cols):
     n = rows * cols
@@ -94,7 +98,7 @@ def points(a, M, nxt, most, at, out):
     out[3] = b
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def reach(start, go, sun, most_go, most_sun, at, rest, H, n):
     # cells the rover can be in at every hour
     goM, goN, sunM, sunN, sunR = go[2], go[4], sun[2], sun[4], sun[5]
@@ -188,9 +192,9 @@ def drive(V, T, h, a, ids, tr, sun, at, to_target, speed, block, lost_target, c,
             out[k, 1] += calm
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def backwards(mark, ids, go, sun, speed_go, speed_sun, chunk, at, rest, H, B, home, gain, rest_gain, block_go, block_sun, lost_target,
-              c, loss, late, passes):
+              c, loss, late, passes, halt):
     n, per_h = int(ids.max()) + 1, c[5]
     most_g, most_s = speed_go * chunk, speed_sun * chunk
     U, W = np.zeros((mark.shape[0], n, B, 3), np.float32), np.zeros((mark.shape[0], n, B, 3), np.float32)
@@ -203,6 +207,8 @@ def backwards(mark, ids, go, sun, speed_go, speed_sun, chunk, at, rest, H, B, ho
                     V[h, ids[a], 1:, 0], V[h, ids[a], 1:, 2] = -loss * late, late
     at_g, at_s, got, row = np.zeros(7, np.int32), np.zeros(7, np.int32), np.zeros((B, 3)), np.zeros((B, 3))
     for h in range(H - 1, -1, -1):
+        if halt[0]:
+            break
         cells = np.flatnonzero(mark[h])
         for a in cells[np.argsort(sun[0][h][cells])]:
             i = ids[a]
@@ -275,7 +281,7 @@ class Solver:
         self.H, self.rest = int(p("hours")), int(round(self.w.T_rec))
         self.steps = np.array(STEPS)
         self.dist = np.hypot(*self.steps.T) * abs(self.w.xs[1] - self.w.xs[0])
-        self.plain = None
+        self.plain, self.halt = None, np.zeros(1, np.uint8)
 
     def box(self, here, target):
         side, m = self.w.shape[1], int(p("margin") / abs(self.w.xs[1] - self.w.xs[0]))
@@ -336,6 +342,8 @@ class Solver:
             goal[local(target)] = not bad[local(target)]
         grow = [[], []]
         for h in range(H):
+            if self.halt[0]:
+                raise Halted
             sun_risk, dark_risk = self.risks(hour + h)
             for k, source in enumerate((goal, home[h])):
                 grow[k].append(tree(source, lit[h], dark, sunny, pdark, psunny, *ways[k], self.router.hours, rt.p("road"), self.dist,
@@ -366,7 +374,9 @@ class Solver:
         block = self.block_rate(stops, metres)
         block_sun = ch["block_home"] * max(block / ch["block"], 1.0)
         U, W, act, act_home = backwards(mark, ids, go, sun, *fast, p("chunk"), AT, rest, H, int(round(top)) + 1, home, gain, rest_gain, block,
-                              block_sun, ch["lost_target"], c, self.loss, p("late"), 8)
+                              block_sun, ch["lost_target"], c, self.loss, p("late"), 8, self.halt)
+        if self.halt[0]:
+            raise Halted
         self.last = dict(mark=mark, ids=ids, go=go, sun=sun, fast=fast, home=home, gain=gain, rest_gain=rest_gain, top=top, c=c, block=block, block_sun=block_sun,
                          U=U, W=W, best=act, best_home=act_home, start=start, lit=lit, cells=ix)
         return self.options((battery - tr.reserve) / dx)

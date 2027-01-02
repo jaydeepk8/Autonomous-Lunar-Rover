@@ -15,6 +15,13 @@ NOTHING = 0.002    # gives up when nothing is better than that by at least this 
 THINK_H = 1.0      # h, longest drive before it decides again
 
 
+def choice(o):
+    act = max(o, key=lambda k: o[k][0])
+    if GO in o and o[GO][0] >= o[act][0] - CLOSE:
+        act = GO
+    return HOME if o[act][0] <= o[HOME][0] + NOTHING else act
+
+
 class MdpTrip(tr.Trip):
     # the same rover, only the big decisions come from the table
 
@@ -27,15 +34,13 @@ class MdpTrip(tr.Trip):
             return "sun moved"
         return super().trouble(leg)
 
-    def decide(self, here):
-        st = self.st
+    def think(self, here):
         self.solver = self.solver or Solver(self, self.loss)
-        o = self.solver.solve(here, self.want, self.hour(), st.soc, st.reroutes, self.driven)
-        act = max(o, key=lambda k: o[k][0])
-        if GO in o and o[GO][0] >= o[act][0] - CLOSE:
-            act = GO
-        if o[act][0] <= o[HOME][0] + NOTHING:
-            act = HOME
+        return self.solver.solve(here, self.want, self.hour(), self.st.soc, self.st.reroutes, self.driven)
+
+    def decide(self, here):
+        st, o = self.st, self.think(here)
+        act = choice(o)
         self.choices.append((round(float(st.t), 2), round(float(st.soc)), NAMES[act], round(o[act][1], 3), round(o[act][2], 4)))
         return act, o
 
@@ -57,7 +62,7 @@ class MdpTrip(tr.Trip):
         return "rested"
 
     def step(self):
-        st, here = self.st, self.square(*self.where)
+        st, here = self.st, self.on_map()
         if self.want is None:
             return super().step() if not self.lamps or self.w.charging(here, st.t) or not self.sleeps(here) else self.sleep()
         left = math.dist(self.where, self.centre(self.want))

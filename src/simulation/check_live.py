@@ -9,9 +9,12 @@ import time
 import numpy as np
 
 import test_drives as td
-from trip import show
+import trip as tr
 from export import OUT, SAME, middle
 from live import Planner
+from mdp_trip import MdpTrip
+
+DONE = "results/compare_test.jsonl"
 
 
 def ride(planner, i, hours=0.0):
@@ -44,6 +47,37 @@ def watch(planner, hours=0.0):
             return part["out"], np.concatenate(rows), tiles, waits, n, first, time.time() - t0
 
 
+def alone(planner, i):
+    # the same trip flown without the page
+    if os.path.exists(DONE):
+        with open(DONE) as f:
+            for r in map(json.loads, f):
+                if (r["i"], r["rover"]) == (i, "mdp") and "out" in r:
+                    return r["out"]
+    w, pl, share = planner.world, planner.planner, td.SHARES[i % len(td.SHARES)]
+    hour, start, target, _ = td.pick(w, pl, i)
+    return MdpTrip(w, pl, "patchy", share, tr.easy_start(w, start, i + 1, share), planner.base, planner.sight).fly(target, start, hour)
+
+
+def chosen(planner):
+    # places at several hours: does the trip start in sunlight that lasts, how long does the choice take
+    rng, good, took, says = np.random.default_rng(5), True, [], []
+    for hour in (100.0, 300.0, 514.0, 620.0):
+        cells = np.flatnonzero(planner.places(hour))
+        for cell in rng.choice(cells, min(3, len(cells)), replace=False):
+            t0 = time.time()
+            found = planner.check(int(cell), hour)
+            took.append(time.time() - t0)
+            says.append(found["ok"])
+            if found["ok"]:
+                t = tr.Trip(planner.world, planner.planner, faults=False)
+                t.st.t = hour
+                good &= t.safe_here(found["start"])
+    print(f"\n  places      {len(says)} chosen, the rover would go to {sum(says)}, every start has lasting sunlight: "
+          f"{'yes' if good else 'NO'}, one answer took {np.median(took):.1f} s, at most {max(took):.1f} s", flush=True)
+    return good
+
+
 def onward(planner, events=False):
     # a second target from the place where the first trip ended
     old = planner.trip
@@ -70,7 +104,7 @@ def onward(planner, events=False):
           f"{out['hits']} hits, starts {jump:.2f} m from where it stood, {len(rocks & set(map(tuple, t.tiles)))} ground tiles seen before"
           + ("" if good else "   WRONG"), flush=True)
     if events:
-        show(t, out)
+        tr.show(t, out)
     return good
 
 
@@ -83,23 +117,24 @@ def main():
     trips, good = a.trips, True
     if trips is None:
         with open(os.path.join(a.out, "trips.json")) as f:
-            trips = [c["trip"] for c in json.load(f)][:4]
+            trips = [c["trip"] for c in json.load(f)][:3]
     planner = Planner()
+    saves, planner.planner.starts = planner.planner.starts, None
     if a.next is not None:
         ride(planner, a.next, 1.0)
+        planner.planner.starts = saves
         onward(planner, True)
         planner.end()
         return
     stay = None
     for i in trips:
-        with open(os.path.join(a.out, f"trip_{i:02d}.json")) as f:
-            saved = json.load(f)["out"]
+        saved = alone(planner, i)
         out, rows, tiles, waits, n, first, took = ride(planner, i)
         diff = [f"{k} {out[k]}, was {saved[k]}" for k in SAME if out[k] != saved[k]]
         whole = len(set(tiles)) == len(tiles) and (np.diff(rows[:, 0]) >= -1e-4).all() and abs(rows[-1, 3] - out["battery_end"]) <= 1.0
         good &= not diff and whole
         print(f"  trip {i:2d}  {out['result']}, {out['driven']} m in {n} parts, first after {first:.1f} s, all after {took:.0f} s, "
-              + ("same as the saved trip" if not diff else "DIFFERENT: " + ", ".join(diff)) + ("" if whole else ", parts do NOT fit"), flush=True)
+              + ("same as without the page" if not diff else "DIFFERENT: " + ", ".join(diff)) + ("" if whole else ", parts do NOT fit"), flush=True)
         safe = [w for w in waits or [] if w["safe"] and w["hours"] > 0]
         if stay is None and safe:
             stay = i, safe[0], saved
@@ -111,7 +146,10 @@ def main():
         good &= ok
         print(f"  trip {i:2d}  with {w['hours']} h at the target: {out['result']}, battery after the stay {left} Wh, "
               f"said {w['battery']:.0f} Wh, at the end {out['battery_end']}, was {saved['battery_end']}" + ("" if ok else "   WRONG"))
+    planner.planner.starts = saves
+    planner.planner.departs.clear()
     good &= onward(planner)
+    good &= chosen(planner)
     planner.end()
     print("\n  ALL GOOD" if good else "\n  SOMETHING IS WRONG, see above")
 

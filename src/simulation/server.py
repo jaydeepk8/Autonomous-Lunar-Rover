@@ -15,6 +15,7 @@ from fastapi import FastAPI, HTTPException, Response
 from pydantic import BaseModel, Field
 
 from live import Planner
+from solver import CHANCES
 
 PORT = 8000
 WEB = "web"
@@ -78,6 +79,7 @@ def ready():
 
 @app.get("/api/places")
 def places(hour: float, after: str | None = None):
+    planner.hurry()
     with one_at_a_time:
         if after is None:
             mask, battery = planner.places(hour % 800.0), planner.world.cap
@@ -93,6 +95,7 @@ def places(hour: float, after: str | None = None):
 @app.post("/api/check")
 def check(at: Place):
     right(at.cell)
+    planner.hurry()
     with one_at_a_time:
         return look(at)
 
@@ -143,6 +146,7 @@ def go_on(done: Done):
 
 @app.post("/api/stop")
 def stop():
+    planner.hurry()
     with one_at_a_time:
         planner.end()
     return dict(ok=True)
@@ -153,6 +157,8 @@ def ready_to_start():
         sys.exit("  Node.js was not found, install it first")
     if not os.path.exists(os.path.join(WEB, VITE)):
         sys.exit("  run 'npm install' once in the web folder first")
+    if not os.path.exists(CHANCES):
+        sys.exit("  run 'python src/mdp/chances.py' once first, the rover needs its numbers")
     with socket.socket() as s:
         if s.connect_ex(("127.0.0.1", PORT)) == 0:
             sys.exit("  it is already running in another terminal, close that one first")

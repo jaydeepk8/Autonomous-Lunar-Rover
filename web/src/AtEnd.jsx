@@ -1,6 +1,13 @@
 import { useState } from 'react'
 import { clock } from './Player.jsx'
 
+const WHY = {
+  'not worth the risk': 'The risk became too high, so it turned back.',
+  'target is too rocky': 'The ground at the target was too rocky.',
+  'too many new routes': 'Rocks closed too many ways to the target.',
+  'no way to the target': 'Rocks closed the last way to the target.',
+}
+
 export default function AtEnd({ trip, drive, full, stuck, onAgain, onContinue, onNew }) {
   const [busy, setBusy] = useState(false)
   const last = drive.n - 1
@@ -18,6 +25,7 @@ export default function AtEnd({ trip, drive, full, stuck, onAgain, onContinue, o
   return (
     <section className="card end-card" aria-label="Result of the trip">
       <h2>{title}</h2>
+      {trip.live && !trip.reached && WHY[trip.reason] && <p>{WHY[trip.reason]}</p>}
       <dl>{facts.map(([name, v]) => <div key={name}><dt>{name}</dt><dd>{v}</dd></div>)}</dl>
       {stuck && <p role="alert">{stuck}</p>}
       <div className="acts">

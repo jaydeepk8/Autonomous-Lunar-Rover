@@ -72,6 +72,7 @@ class Planner:
         self.size = cache_size
         self.views = OrderedDict()
         self.departs = {}
+        self.starts = None      # limits the sunlit cells a trip may start from
 
         self.layout = graph_layout(terr)
         self.P_drive = [drive_power(s["grade"]) for s in terr["steps"]]
@@ -104,7 +105,7 @@ class Planner:
         charge = terr["passable"] & (P_sun >= charge_power())
         src = np.flatnonzero(charge)
 
-        def tree(g):
+        def tree(g, src=src):
             if src.size == 0:
                 return np.full(n, np.inf), np.full(n, NO_PRED, dtype=np.int32)
             d, pr, _ = dijkstra(g, indices=src, min_only=True, return_predecessors=True)
@@ -117,7 +118,7 @@ class Planner:
             v["home"], v["home_pred"] = home.astype(np.float32), home_pred
             return v
         v["home"], v["home_pred"] = home, home_pred
-        v["out"], v["out_pred"] = tree(graph("fwd"))
+        v["out"], v["out_pred"] = tree(graph("fwd"), src if self.starts is None else src[self.starts(hour, src)])
         v["lit"], v["charge"], v["P_sun"] = lit, charge, P_sun
         return v
 

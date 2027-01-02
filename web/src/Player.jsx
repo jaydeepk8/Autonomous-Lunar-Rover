@@ -7,7 +7,7 @@ const NAMES = {
   depart: 'Leaves the start', 'goes on': 'Drives to the target', 'goes to charge': 'Drives to sunlight to charge',
   charging: 'Charging', charged: 'Battery is charged', target: 'Reached the target', 'battery low': 'Battery is low, plans again',
   'too rocky': 'Too rocky, plans a new way', 'too many hits': 'Too many rocks here, plans a new way', 'too long': 'This way is too long, plans again',
-  'sun moved': 'The Sun moved, plans again', stuck: 'No way through, plans again', 'in sunlight': 'In sunlight',
+  'sun moved': 'The Sun moved, plans again', 'thinks again': 'Checks its plan again', stuck: 'No way through, plans again', 'in sunlight': 'In sunlight',
   'goes home on the old path': 'Drives back on its own path', 'goes home on a new path': 'Drives back on a new path',
   'fault, waits here': 'Fault, stops for repair', 'fault, drives to sunlight': 'Fault, drives to sunlight for repair', fault: 'Fault',
   'gives up the target': 'Gives up the target', 'leaves the target': 'Leaves the target', done: 'Trip done, back in sunlight', 'home without the target': 'Back in sunlight, without the target',
